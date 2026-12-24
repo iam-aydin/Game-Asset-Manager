@@ -7,6 +7,8 @@ import { PLAYER_GLASS_POPOVER_CLASS } from './PlayerGlass';
 export interface CtxSection {
   id: string;
   label: string;
+  /** Small icon shown on the right, in the same column as the submenu arrows. */
+  icon?: ReactNode;
   /** Flyout width in px (default 240 for content, 200 for a list of children). */
   width?: number;
   content?: ReactNode;
@@ -284,6 +286,7 @@ export function PlayerContextMenu({
         onClick={(e) => (s.onSelect ? s.onSelect() : hasFly(s) ? open(level, s.id, e.currentTarget) : undefined)}
       >
         <Text size="sm">{s.label}</Text>
+        {s.icon}
         {hasFly(s) && <IconChevronRight size={12} />}
       </div>
     </Fragment>

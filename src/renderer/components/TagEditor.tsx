@@ -3,6 +3,7 @@ import { Autocomplete, Group, Pill, Stack, Text } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
 import type { TagRecord, TagWithCount } from '@shared/types';
 import { ipc } from '../ipc-client';
+import { suggestTags } from './tagSuggest';
 
 interface Props {
   libraryId: string;
@@ -28,8 +29,13 @@ export function TagEditor({ libraryId, fileId, allTags, refreshKey }: Props) {
 
   const fileTagIds = useMemo(() => new Set(fileTags.map((t) => t.id)), [fileTags]);
   const suggestions = useMemo(
-    () => allTags.filter((t) => !fileTagIds.has(t.id)).map((t) => t.name),
-    [allTags, fileTagIds]
+    () =>
+      suggestTags(
+        draft,
+        allTags.filter((t) => !fileTagIds.has(t.id)).map((t) => t.name),
+        fileTags.map((t) => t.name)
+      ),
+    [draft, allTags, fileTagIds, fileTags]
   );
 
   const submit = async (raw: string) => {
@@ -75,13 +81,16 @@ export function TagEditor({ libraryId, fileId, allTags, refreshKey }: Props) {
       </Group>
       <Autocomplete
         size="xs"
+        radius="xl"
         placeholder="Add tag…"
         value={draft}
         onChange={setDraft}
         data={suggestions}
+        filter={({ options }) => options} // already filtered, typos included
         onOptionSubmit={(value) => void submit(value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // With a suggestion highlighted, Enter picks it (onOptionSubmit).
+          if (e.key === 'Enter' && !e.currentTarget.getAttribute('aria-activedescendant')) {
             e.preventDefault();
             void submit(draft);
           }

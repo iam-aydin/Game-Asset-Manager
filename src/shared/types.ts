@@ -1,3 +1,4 @@
+import type { LocalLyrics, LyricsSaveResult, LyricsSearchResult, LyricsNameSearchResult, TranslateResult } from './lyrics';
 /**
  * Cross-process types shared between main, preload, and renderer.
  * The preload bridge re-exports a typed `IpcApi` that the renderer consumes.
@@ -540,6 +541,12 @@ thumbSource: 'gl' | 'model' | '3mf-embedded' | 'image' | 'audio' | 'video' | 'do
 }
 
 export interface IpcApi {
+  getLyricsTranslation: (lines: string[]) => Promise<string[] | null>;
+  translateLyrics: (lines: string[]) => Promise<TranslateResult>;
+  loadLyrics: (libraryId: string, fileId: number) => Promise<LocalLyrics | null>;
+  searchLyrics: (libraryId: string, fileId: number, duration: number) => Promise<LyricsSearchResult>;
+  searchLyricsByName: (name: string) => Promise<LyricsNameSearchResult>;
+  saveLyrics: (libraryId: string, fileId: number, text: string) => Promise<LyricsSaveResult>;
   pickFolder(): Promise<PickFolderResult>;
   listLibraries(): Promise<LibrarySummary[]>;
   addLibrary(req: AddLibraryRequest): Promise<AddLibraryResult>;
@@ -817,6 +824,8 @@ export interface IpcApi {
    * restore its previous size/position/maximized state (false).
    */
   setMiniMode(on: boolean): Promise<void>;
+  /** Our own window buttons (Windows / Linux). */
+  windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
     /** Mini player only: pin (true) or unpin (false) the window above other apps. */
   setMiniAlwaysOnTop(on: boolean): Promise<void>;
   /**

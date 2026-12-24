@@ -62,6 +62,8 @@ import {
 } from '@shared/lighting-types';
 import { DEFAULT_SORT, isSortSpec, type SortSpec } from '@shared/sort';
 import { COLOR_LABELS } from '@shared/ratings';
+import { MINI_STATE_EVENT, WindowControls } from './components/WindowControls';
+import { closeCoverWindow } from './components/CoverWindow';
 import { LibrarySidebar } from './components/LibrarySidebar';
 import { Logo } from './components/Logo';
 import { FolderContextMenu, type FolderMenuState } from './components/FolderTile';
@@ -82,7 +84,8 @@ import { MetadataPanel } from './components/MetadataPanel';
 import { PreviewPane } from './components/PreviewPane';
 import { SearchBar } from './components/SearchBar';
 import { ThumbContextMenu } from './components/ThumbContextMenu';
-import { PreferencesModal } from './components/PreferencesModal';
+import { LibrariesHost, PreferencesHost } from './components/PanelHosts';
+import { librariesPanel, preferencesPanel, useSettledPanel } from './util/panel-flag';
 import { BatchRenameModal } from './components/BatchRenameModal';
 import { SmartCollectionModal } from './components/SmartCollectionModal';
 import { FullscreenPreviewModal } from './components/FullscreenPreviewModal';
@@ -474,8 +477,10 @@ export function App() {
   const [contextMenu, setContextMenu] = useState<{ open: boolean; x: number; y: number }>(
     { open: false, x: 0, y: 0 }
   );
-  const [preferencesOpen, setPreferencesOpen] = useState(false);
-  const [librariesOpen, setLibrariesOpen] = useState(false);
+  const preferencesOpen = useSettledPanel(preferencesPanel);
+  const librariesOpen = useSettledPanel(librariesPanel);
+  const librariesButtonRef = useRef<HTMLButtonElement>(null);
+  const preferencesButtonRef = useRef<HTMLButtonElement>(null);
   const [batchRenameOpen, setBatchRenameOpen] = useState(false);
   const [fullscreenOpen, setFullscreenOpen] = useState(false);
   const [compareOpen, setCompareOpen] = useState(false);
@@ -558,6 +563,11 @@ export function App() {
   // --- Theme switcher state ------------------------------------------------
   const [themeId, setThemeIdState] = useState<string>(() => readStoredThemeId());
   const { setColorScheme } = useMantineColorScheme();
+  // Mantine returns a new setColorScheme on every render. Held in a ref so the theme
+  // effect below runs only when the theme really changes: each run switches every
+  // transition off for a moment and rewrites all the theme colours.
+  const setColorSchemeRef = useRef(setColorScheme);
+  setColorSchemeRef.current = setColorScheme;
 
   const [windowOpacity, setWindowOpacityState] = useState<number>(() =>
     readStoredWindowOpacity()
@@ -603,7 +613,7 @@ export function App() {
   // etc., so this is the only place that needs to touch the DOM.
   useEffect(() => {
     const theme = getTheme(themeId);
-    setColorScheme(theme.colorScheme);
+    setColorSchemeRef.current(theme.colorScheme);
     // Tell the page which theme is active, so the folder icons can adapt their colors.
     document.documentElement.dataset.wh3dScheme = theme.colorScheme;
     document.documentElement.dataset.wh3dTheme = theme.id;
@@ -628,7 +638,7 @@ export function App() {
     // read CSS custom properties directly) know the theme changed live.
     window.dispatchEvent(new Event('wh3d:themechange'));
 
-  }, [themeId, setColorScheme, windowOpacity]);
+  }, [themeId, windowOpacity]);
   // --------------------------------------------------------------------------
 
   // gam-titlebar-theme: window buttons take the top bar's color, and get darker
@@ -1035,6 +1045,8 @@ export function App() {
   // re-render requests, so the bar appears whenever assets are loading and
   // disappears on its own once everything has a thumbnail.
   const [thumbLoad, setThumbLoad] = useState<ThumbLoad | null>(null);
+  // The cover window belongs to the library it was opened in.
+  useEffect(() => closeCoverWindow(), [selectedLibraryId]);
   const selectedLibraryIdRef = useRef<string | null>(null);
   selectedLibraryIdRef.current = selectedLibraryId;
   const recountTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -2097,7 +2109,7 @@ export function App() {
       }
       notifications.show({ color: 'green', title: 'Library reloaded', message: r.library?.name ?? '' });
       await refreshLibraries();
-      setLibrariesOpen(false);
+      librariesPanel.set(false);
       reselectLibrary(id);
     },
     [refreshLibraries, reselectLibrary]
@@ -2125,7 +2137,7 @@ export function App() {
         message: `${r.library?.name ?? 'Library'} â€” scanningâ€¦`
       });
       await refreshLibraries();
-      setLibrariesOpen(false);
+      librariesPanel.set(false);
       reselectLibrary(id);
     },
     [refreshLibraries, reselectLibrary]
@@ -3608,6 +3620,7 @@ export function App() {
       audioQueue={audioQueue}
       onMiniModeChange={(mini) => {
       miniModeRef.current = mini;
+      window.dispatchEvent(new CustomEvent(MINI_STATE_EVENT, { detail: mini }));
       }}
     />
   );
@@ -3678,9 +3691,6 @@ export function App() {
          and the right side leaves room for the Windows window buttons. */
       .gam-titlebar { -webkit-app-region: drag; padding-right: 146px !important; transition: padding-right 360ms cubic-bezier(0.22, 1, 0.36, 1); }
       html[data-gam-fs='true'] .gam-titlebar { padding-right: 16px !important; transition-delay: 280ms; }
-      .gam-fake-caption { position: absolute; top: 0; right: 0; width: 138px; height: 43px; display: none; pointer-events: none; z-index: 50; }
-      html[data-gam-fs-anim='leave'] .gam-fake-caption { display: flex; }
-      .gam-fake-caption .gam-caption-btn { width: 46px; height: 43px; display: flex; align-items: center; justify-content: center; color: var(--mantine-color-text); }
       .gam-titlebar button,
       .gam-titlebar a,
       .gam-titlebar input,
@@ -3726,33 +3736,22 @@ export function App() {
     `}</style>
     {/* GLASS TOGGLE: {glassUi ? <GlassStyles /> : <NormalStyles />} */}
     <AppShell header={{ height: 88 }} padding={0}>
-      <AppShell.Header>
+      <AppShell.Header withBorder={false}>
         <style>{fullscreenChromeCss()}</style>
-        {/* Fake copy of the window buttons: only visible while the real ones
-            disappear on entering fullscreen, so they can shake, blur and slide away. */}
-        <div className="gam-fake-caption" aria-hidden>
-          <div className="gam-caption-btn" style={{ '--i': 0 } as React.CSSProperties}>
-            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 5h10" stroke="currentColor" strokeWidth="1" fill="none" /></svg>
-          </div>
-          <div className="gam-caption-btn" style={{ '--i': 1 } as React.CSSProperties}>
-            <svg width="10" height="10" viewBox="0 0 10 10"><rect x="0.5" y="0.5" width="9" height="9" stroke="currentColor" strokeWidth="1" fill="none" /></svg>
-          </div>
-          <div className="gam-caption-btn" style={{ '--i': 2 } as React.CSSProperties}>
-            <svg width="10" height="10" viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" stroke="currentColor" strokeWidth="1" fill="none" /></svg>
-          </div>
-        </div>
+        <WindowControls />
         <Stack gap={0} h="100%">
           <Group className="gam-titlebar" h={44} px="md" gap="md" wrap="nowrap">
             <Tooltip label="Switch or add libraries">
               <UnstyledButton
-                onClick={() => setLibrariesOpen(true)}
+                ref={librariesButtonRef}
+                onClick={() => librariesPanel.set(true)}
                 aria-label="Libraries"
                 style={{
                   flexShrink: 0,
                   display: 'flex',
                   alignItems: 'center',
                   gap: 8,
-                  padding: '4px 10px',
+                  padding: '6px 10px',
                   borderRadius: 999,
                   background: 'color-mix(in srgb, var(--mantine-color-indigo-4) 12%, transparent)',
                   border: '1px solid color-mix(in srgb, var(--mantine-color-indigo-4) 30%, transparent)'
@@ -3875,8 +3874,9 @@ export function App() {
             </Menu>
             <Tooltip label="Preferences">
               <ActionIcon
+                ref={preferencesButtonRef}
                 variant="subtle"
-                onClick={() => setPreferencesOpen(true)}
+                onClick={() => preferencesPanel.set(true)}
                 aria-label="Preferences"
               >
                 <IconSettings size={16} />
@@ -3988,11 +3988,9 @@ export function App() {
         </PanelGroup>
       </AppShell.Main>
 
-      <Modal
-        opened={librariesOpen}
-        onClose={() => setLibrariesOpen(false)}
+      <LibrariesHost
+        buttonRef={librariesButtonRef}
         withCloseButton={false}
-        centered
         size={420}
         radius="lg"
         overlayProps={{ backgroundOpacity: 0.45, blur: 6 }}
@@ -4003,7 +4001,7 @@ export function App() {
           selectedId={selectedLibraryId}
           onSelect={(id) => {
             setSelectedLibraryId(id);
-            setLibrariesOpen(false);
+            librariesPanel.set(false);
           }}
           onAdd={handleAdd}
           onRename={handleRename}
@@ -4014,11 +4012,10 @@ export function App() {
           onRemove={handleRemove}
           onRemoveAndDeleteCache={handleRemoveAndDeleteCache}
         />
-      </Modal>
+      </LibrariesHost>
 
-      <PreferencesModal
-        opened={preferencesOpen}
-        onClose={() => setPreferencesOpen(false)}
+      <PreferencesHost
+        anchor={preferencesButtonRef}
         libraryId={selectedLibraryId}
         themeId={themeId}
         onThemeChange={setThemeId}
@@ -4152,7 +4149,7 @@ export function App() {
           libraryId={primaryFile?.libraryId ?? selectedLibraryId}
           selectedFiles={selectedFiles}
           primaryFile={primaryFile}
-          onOpenPreferences={() => setPreferencesOpen(true)}
+          onOpenPreferences={() => preferencesPanel.set(true)}
           allTags={allTags}
           collections={collections}
           activeCollectionId={selectedCollectionId}

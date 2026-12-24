@@ -20,13 +20,14 @@ import { getOpenLibrary } from '@main/libraries/manager';
 
 const log = scopedLogger('tools');
 
-type ToolKind = 'audio' | 'silent' | 'convert' | 'compress' | 'frame';
+type ToolKind = 'audio' | 'aconvert' | 'silent' | 'convert' | 'compress' | 'frame';
 type Container = 'mp4' | 'webm' | 'mkv' | 'gif';
 type Cont = 'mp4' | 'webm' | 'mkv';
 type CodecChoice = 'same' | 'h264' | 'h265' | 'av1';
 type CodecKey = 'h264' | 'h265' | 'av1' | 'vp9';
 type EncoderChoice = 'auto' | 'cpu' | 'nvidia';
-type AudioFormat = 'original' | 'mp3' | 'wav' | 'flac' | 'm4a' | 'opus';
+type AudioFormat = 'original' | 'mp3' | 'wav' | 'flac' | 'm4a' | 'opus' | 'ogg';
+type AudioKbps = 0 | 96 | 128 | 192 | 256 | 320;
 type EncName =
   | 'libx264'
   | 'libx265'
@@ -40,6 +41,7 @@ type EncName =
 export interface ToolsOptions {
   tool: ToolKind;
   audioFormat: AudioFormat;
+  audioKbps: AudioKbps;
   container: Container;
   codec: CodecChoice;
   encoder: EncoderChoice;
@@ -74,6 +76,7 @@ interface Caps {
   av1cpu: 'libsvtav1' | 'libaom-av1' | null;
   mp3: boolean;
   opus: boolean;
+  vorbis: boolean;
   aac: boolean;
   flac: boolean;
   nvidia: { h264: boolean; h265: boolean; av1: boolean };
@@ -284,6 +287,7 @@ function getCaps(): Promise<Caps> {
         av1cpu: has('libsvtav1') ? 'libsvtav1' : has('libaom-av1') ? 'libaom-av1' : null,
         mp3: has('libmp3lame'),
         opus: has('libopus'),
+        vorbis: has('libvorbis'),
         aac: has('aac'),
         flac: has('flac'),
         nvidia: { h264, h265, av1 }
@@ -329,7 +333,8 @@ const AUDIO_NAMES: Record<Exclude<AudioFormat, 'original'>, string> = {
   wav: 'WAV (uncompressed)',
   flac: 'FLAC (lossless)',
   m4a: 'M4A (AAC 256 kbps)',
-  opus: 'Opus (160 kbps)'
+  opus: 'Opus (160 kbps)',
+  ogg: 'OGG Vorbis'
 };
 const BPP_FLOOR = 0.075; // below this (per codec-adjusted pixel) a size target starts to look bad
 
@@ -490,6 +495,35 @@ function makePlan(p: Probe, o: ToolsOptions, caps: Caps): Plan {
         plan.ext = o.audioFormat;
         plan.fast = true;
         plan.summary = `Audio only \u00b7 ${AUDIO_NAMES[o.audioFormat]} \u00b7 .${plan.ext}`;
+      }
+      return plan;
+    }
+
+    case 'aconvert': {
+      if (!p.acodec) return fail('This file has no audio track.');
+      if (o.audioFormat === 'original') return fail('Pick a format to convert to.');
+      if (o.audioFormat === 'mp3' && !caps.mp3) return fail("This ffmpeg build can't encode MP3.");
+      if (o.audioFormat === 'opus' && !caps.opus) return fail("This ffmpeg build can't encode Opus.");
+      if (o.audioFormat === 'ogg' && !caps.vorbis) return fail("This ffmpeg build can't encode OGG Vorbis.");
+      if (o.audioFormat === 'm4a' && !caps.aac) return fail("This ffmpeg build can't encode AAC.");
+      if (o.audioFormat === 'flac' && !caps.flac) return fail("This ffmpeg build can't encode FLAC.");
+      const plan = baseline();
+      plan.audioFmt = o.audioFormat;
+      plan.durationSec = p.durationSec;
+      plan.suffix = `_${o.audioFormat}`;
+      plan.ext = o.audioFormat;
+      plan.fast = true;
+      const lossless = o.audioFormat === 'wav' || o.audioFormat === 'flac';
+      const rate = lossless ? '' : o.audioKbps > 0 ? ` \u00b7 ${o.audioKbps} kbps` : ' \u00b7 best quality';
+      plan.summary = `Convert music \u00b7 ${AUDIO_NAMES[o.audioFormat]}${rate} \u00b7 .${plan.ext}`;
+      if (!lossless && p.aKbps && o.audioKbps > 0 && o.audioKbps > p.aKbps * 1.25) {
+        plan.warn.push(
+          `The original is about ${p.aKbps} kbps. A higher bitrate makes the file bigger but cannot add quality back.`
+        );
+      }
+      const srcLossless = p.acodec === 'flac' || p.acodec === 'alac' || p.acodec.startsWith('pcm');
+      if (lossless && !srcLossless) {
+        plan.warn.push('The original is already lossy. A lossless format makes the file bigger but not better.');
       }
       return plan;
     }
@@ -750,6 +784,26 @@ const audioCodecArgs = (mode: Plan['aMode'], kbps: number, stereo: boolean): str
   return a;
 };
 
+// Music conversion: bitrate 0 = best quality (VBR for lossy formats).
+function musicArgs(fmt: AudioFormat, kbps: AudioKbps): string[] {
+  switch (fmt) {
+    case 'mp3':
+      return kbps ? ['-c:a', 'libmp3lame', '-b:a', `${kbps}k`] : ['-c:a', 'libmp3lame', '-q:a', '0'];
+    case 'm4a':
+      return ['-c:a', 'aac', '-b:a', `${kbps || 256}k`];
+    case 'opus':
+      return ['-c:a', 'libopus', '-b:a', `${Math.min(kbps || 160, 256)}k`];
+    case 'ogg':
+      return kbps ? ['-c:a', 'libvorbis', '-b:a', `${kbps}k`] : ['-c:a', 'libvorbis', '-q:a', '8'];
+    case 'flac':
+      return ['-c:a', 'flac'];
+    case 'wav':
+      return ['-c:a', 'pcm_s16le'];
+    default:
+      return ['-c:a', 'copy'];
+  }
+}
+
 function audioExtractArgs(fmt: AudioFormat): string[] {
   switch (fmt) {
     case 'mp3':
@@ -862,8 +916,11 @@ function cleanOpts(o: unknown): ToolsOptions {
     typeof v === 'string' && (list as readonly string[]).includes(v) ? (v as T) : d;
   const num = (v: unknown, d: number) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
   return {
-    tool: pick(r.tool, ['audio', 'silent', 'convert', 'compress', 'frame'] as const, 'convert'),
-    audioFormat: pick(r.audioFormat, ['original', 'mp3', 'wav', 'flac', 'm4a', 'opus'] as const, 'original'),
+    tool: pick(r.tool, ['audio', 'aconvert', 'silent', 'convert', 'compress', 'frame'] as const, 'convert'),
+    audioFormat: pick(r.audioFormat, ['original', 'mp3', 'wav', 'flac', 'm4a', 'opus', 'ogg'] as const, 'original'),
+    audioKbps: ([0, 96, 128, 192, 256, 320] as const).includes(num(r.audioKbps, 0) as AudioKbps)
+      ? (num(r.audioKbps, 0) as AudioKbps)
+      : 0,
     container: pick(r.container, ['mp4', 'webm', 'mkv', 'gif'] as const, 'mp4'),
     codec: pick(r.codec, ['same', 'h264', 'h265', 'av1'] as const, 'same'),
     encoder: pick(r.encoder, ['auto', 'cpu', 'nvidia'] as const, 'auto'),
@@ -966,6 +1023,22 @@ async function runJob(
       case 'audio': {
         const args = ['-i', src, '-map', '0:a:0', '-vn', '-sn', '-dn', ...audioExtractArgs(plan.audioFmt), tmpOut];
         const r = await pass(args, 0, 100, 'Extracting audio');
+        if (!r.ok) return failed(r.err);
+        return await done(plan.suffix);
+      }
+
+      case 'aconvert': {
+        // Keep the cover picture where the container can hold one (MP3, M4A, FLAC); drop it elsewhere.
+        const keepCover = plan.audioFmt === 'mp3' || plan.audioFmt === 'm4a' || plan.audioFmt === 'flac';
+        const args = ['-i', src, '-map', '0:a:0', '-map_metadata', '0', '-sn', '-dn'];
+        if (keepCover) {
+          args.push('-map', '0:v:0?', '-c:v', 'mjpeg', '-disposition:v:0', 'attached_pic');
+          if (plan.audioFmt === 'mp3') args.push('-id3v2_version', '3');
+        } else {
+          args.push('-vn');
+        }
+        args.push(...musicArgs(plan.audioFmt, o.audioKbps), tmpOut);
+        const r = await pass(args, 0, 100, 'Converting audio');
         if (!r.ok) return failed(r.err);
         return await done(plan.suffix);
       }

@@ -119,6 +119,8 @@ For supported 3D models the metadata panel shows:
 - **Three-band equalizer:** Sub Bass, Bass, Treble, in real time.
 - **Pitch shifting** up to ±12 semitones for sound design testing.
 - **Waveform** overlay on the seek bar.
+- **Lyrics** over the blurred visualizer, highlighted line by line. Reads `.lrc` files and MP3 / FLAC tags, and can look them up on [LRCLIB](https://lrclib.net) when you press the button.
+- **Lyric translations** to English with one click on non-English songs, using Google Translate's public endpoint (the lyrics are sent to Google). Saved in the app's data folder, never in the song file. Switch between original, translated and both.
 - Cover art, audio output device selection, and smooth browsing of collections with hundreds of files.
 
 ### 🎬 Video preview
@@ -179,7 +181,8 @@ For supported 3D models the metadata panel shows:
   - **Windows:** `%APPDATA%/gam/`
 - `libraries.json` maps library UUIDs to local paths. Moving a library to another machine may need a reconnect.
 - `preferences.json` holds global settings: external app routes, NAS polling interval and render quality.
-- Your asset files change only when you move, rename or delete them from inside the app.
+- Your asset files change only when you move, rename or delete them from inside the app, with one exception: lyrics you fetch online are written into the MP3 / FLAC tags (other formats get a `.lrc` file beside them).
+- The app goes online for lyrics only when you press **Find lyrics online**. The song title and artist are sent to LRCLIB.
 
 <br>
 
@@ -197,7 +200,7 @@ For supported 3D models the metadata panel shows:
 | Undo | `Ctrl/Cmd + Z` |
 | Hide interface (players) | `H` |
 
-Players have their own keys: `Space` play / pause, `A` / `D` seek, `W` / `X` volume, `M` mute, `J` / `K` / `L` speed, `F` fullscreen.
+Players have their own keys: `Space` play / pause, `A` / `D` seek, `W` / `X` volume, `M` mute, `J` / `K` / `L` speed, `Y` lyrics, `F` fullscreen.
 
 <br>
 

@@ -74,6 +74,7 @@ export const ACTIONS = {
   'video.fullscreen': { label: 'Fullscreen', scope: 'video', defaults: [k('KeyF')] },
   'video.fullscreenReal': { label: 'Fullscreen + window fullscreen (F11)', scope: 'video', defaults: [k('KeyF', { alt: true })] },
   'audio.fullscreenReal': { label: 'Fullscreen + window fullscreen (F11)', scope: 'audio', defaults: [k('KeyF', { alt: true })] },
+  'audio.lyrics': { label: 'Show / hide lyrics', scope: 'audio', defaults: [k('KeyY')] },
   'video.reset': { label: 'Reset settings', scope: 'video', defaults: [k('KeyR')] },
   'preview.hideInterface': { label: 'Hide interface (video, audio, mini player)', scope: 'preview', defaults: [k('KeyH')] },
   'video.contextMenu': { label: 'Open context menu', scope: 'video', defaults: [k('KeyQ')] },

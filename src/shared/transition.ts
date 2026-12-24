@@ -906,3 +906,24 @@ export function toolsDialogCss(): string {
     }
   `;
 }
+
+// ─── Cover window (click the cover art in the audio player) ────────────────
+export const COVER_WINDOW_TRANSITION = {
+  durationMs: 500,
+  /** About 90% of the zoom happens in the first 0.3 s, then it slows to a soft stop.
+   *  Used to open and to close. */
+  cssEasing: 'cubic-bezier(0.3, 0.55, 0.3, 1)',
+  /** Blur on the whole window while small, fading to zero as it arrives. 0 turns it off. */
+  blurPx: 6
+} as const;
+
+// ─── Preferences / Libraries panels (open under their button) ───────────────
+export const ANCHORED_MENU_TRANSITION = {
+  /** Opening and closing, including the dimmed background. */
+  durationMs: 380,
+  /** Easing when opening; closing plays it backwards. */
+  openEasing: 'cubic-bezier(0.3, 0.55, 0.3, 1)',
+  closeEasing: 'cubic-bezier(0.7, 0, 0.7, 0.45)',
+  /** How far above its place the panel starts, in px. */
+  slidePx: 10
+} as const;

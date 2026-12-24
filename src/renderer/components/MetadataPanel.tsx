@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Badge, Divider, Group, Stack, Text, Textarea, useComputedColorScheme } from '@mantine/core';
+import { IconTrash } from '@tabler/icons-react';
+import { Badge, Button, Divider, Group, Stack, Text, Textarea, useComputedColorScheme } from '@mantine/core';
 import type {
   CollectionRecord,
   CollectionWithCount,
@@ -190,22 +191,15 @@ function SingleFilePanel({
           onCreate={onCreateCollection}
         />
         {activeCollectionId != null && (
-          <button
-            type="button"
+          <Button
+            size="xs"
+            radius="xl"
+            color="red.9"
+            rightSection={<IconTrash size={14} />}
             onClick={() => void onRemoveFromCollection(activeCollectionId, [file.id])}
-            style={{
-              all: 'unset',
-              cursor: 'pointer',
-              padding: '4px 10px',
-              borderRadius: 4,
-              background: 'var(--mantine-color-red-9)',
-              color: 'var(--mantine-color-red-1)',
-              fontSize: 12,
-              fontWeight: 500
-            }}
           >
             Remove from collection
-          </button>
+          </Button>
         )}
       </Group>
     </Stack>
@@ -325,10 +319,11 @@ function NotesEditor({ libraryId, file }: { libraryId: string; file: FileRecord 
       </Text>
       <Textarea
         size="xs"
+        radius={18}
         autosize
         minRows={2}
         maxRows={8}
-        placeholder="Add asset notes, engine specs, LOD hints..."
+        placeholder="I'll use this one day"
         value={draft}
         onChange={(e) => setDraft(e.currentTarget.value)}
       />

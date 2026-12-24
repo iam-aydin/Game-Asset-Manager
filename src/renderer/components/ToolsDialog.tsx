@@ -19,7 +19,7 @@ import { PLAYER_GLASS_POPOVER_CLASS } from './PlayerGlass';
 import { GLASS_ACTION_CLASS } from './Glasseffect';
 import { TOOLS_DIALOG, toolsDialogCss } from '@shared/transition';
 
-export type ToolKind = 'audio' | 'silent' | 'convert' | 'compress' | 'frame';
+export type ToolKind = 'audio' | 'aconvert' | 'silent' | 'convert' | 'compress' | 'frame';
 
 interface Caps {
   nvidia: { h264: boolean; h265: boolean; av1: boolean };
@@ -57,6 +57,7 @@ interface Done {
 
 interface Opts {
   audioFormat: string;
+  audioKbps: number;
   container: 'mp4' | 'webm' | 'mkv' | 'gif';
   codec: 'same' | 'h264' | 'h265' | 'av1';
   encoder: 'auto' | 'cpu' | 'nvidia';
@@ -70,6 +71,7 @@ interface Opts {
 
 const DEFAULTS: Opts = {
   audioFormat: 'original',
+  audioKbps: 0,
   container: 'mp4',
   codec: 'same',
   encoder: 'auto',
@@ -92,6 +94,11 @@ const loadOpts = (): Opts => {
 
 const TOOLS: { value: ToolKind; label: string; hint: string }[] = [
   { value: 'audio', label: 'Audio', hint: 'Save the sound of this video as its own file.' },
+  {
+    value: 'aconvert',
+    label: 'Convert music',
+    hint: 'Change this song to another format. Cover art and tags are kept where the format allows it.'
+  },
   { value: 'silent', label: 'No audio', hint: 'Save a copy of the video without sound. Instant, no quality loss.' },
   {
     value: 'convert',
@@ -108,6 +115,7 @@ const TOOLS: { value: ToolKind; label: string; hint: string }[] = [
 
 const TITLES: Record<ToolKind, string> = {
   audio: 'Extract audio',
+  aconvert: 'Convert audio',
   silent: 'Remove audio',
   convert: 'Convert',
   compress: 'Compress to size',
@@ -194,7 +202,9 @@ export function ToolsDialog({ tool, libraryId, fileId, filename, upscalerOn, get
 
   // Compress has no GIF; the other tools keep what you picked.
   const container = tool === 'compress' && opts.container === 'gif' ? 'mp4' : opts.container;
-  const sendKey = JSON.stringify({ ...opts, container, tool });
+  // The music converter has no "original" choice: what the picker shows is what gets sent.
+  const audioFormat = tool === 'aconvert' && opts.audioFormat === 'original' ? 'mp3' : opts.audioFormat;
+  const sendKey = JSON.stringify({ ...opts, audioFormat, container, tool });
 
   // Live one-line plan (built by the main process, the same code that runs the job).
   useEffect(() => {
@@ -287,6 +297,47 @@ export function ToolsDialog({ tool, libraryId, fileId, filename, upscalerOn, get
 
         {info?.ok && (
           <>
+            {tool === 'aconvert' && (
+              <>
+                <Select
+                  label="Convert to"
+                  size="xs"
+                  allowDeselect={false}
+                  comboboxProps={{ zIndex: 1200 }}
+                  disabled={running}
+                  value={opts.audioFormat === 'original' ? 'mp3' : opts.audioFormat}
+                  onChange={(v) => v && set({ audioFormat: v })}
+                  data={[
+                    { value: 'mp3', label: 'MP3 (plays everywhere)' },
+                    { value: 'm4a', label: 'M4A (AAC, good for phones)' },
+                    { value: 'opus', label: 'Opus (small and clean)' },
+                    { value: 'ogg', label: 'OGG Vorbis' },
+                    { value: 'flac', label: 'FLAC (lossless)' },
+                    { value: 'wav', label: 'WAV (uncompressed)' }
+                  ]}
+                />
+                {opts.audioFormat !== 'flac' && opts.audioFormat !== 'wav' && (
+                  <Select
+                    label="Quality"
+                    size="xs"
+                    allowDeselect={false}
+                    comboboxProps={{ zIndex: 1200 }}
+                    disabled={running}
+                    value={String(opts.audioKbps)}
+                    onChange={(v) => v != null && set({ audioKbps: Number(v) })}
+                    data={[
+                      { value: '0', label: 'Best (automatic)' },
+                      { value: '320', label: '320 kbps' },
+                      { value: '256', label: '256 kbps' },
+                      { value: '192', label: '192 kbps' },
+                      { value: '128', label: '128 kbps' },
+                      { value: '96', label: '96 kbps (small file)' }
+                    ]}
+                  />
+                )}
+              </>
+            )}
+
             {tool === 'audio' && (
               <Select
                 label="Format"

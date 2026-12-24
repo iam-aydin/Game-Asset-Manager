@@ -34,6 +34,7 @@ export function AddToCollectionMenu({ collections, fileIds, onAdd, onCreate }: P
         <Menu.Target>
           <Button
             size="xs"
+            radius="xl"
             variant="light"
             leftSection={<IconFolderPlus size={14} />}
             disabled={disabled}

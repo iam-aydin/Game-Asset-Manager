@@ -80,6 +80,21 @@ html[data-wh3d-label*='mint' i] {
   --fg-rim-w-mini: 0.9;
   --fg-edge: rgba(255, 255, 255, 0.7);
 }
+html[data-wh3d-theme*='wheat' i],
+html[data-wh3d-label*='wheat' i] {
+  --fg-c1: #f2b92e;
+  --fg-c2: #b86b12;
+  --fg-blob-op: 0.7;
+  --fg-body-op: 0.65;
+  --fg-glass-top: 0.5;
+  --fg-glass-bot: 0.08;
+  --fg-rim-a: rgba(90, 55, 5, 0.85);
+  --fg-rim-b: rgba(90, 55, 5, 0.45);
+  --fg-rim-c: rgba(125, 78, 8, 0.7);
+  --fg-rim-w: 0.5;
+  --fg-rim-w-mini: 0.9;
+  --fg-edge: rgba(255, 255, 255, 0.7);
+}
 /* END theme-folders */
 html[data-wh3d-theme*='cyber' i],
 html[data-wh3d-label*='cyber' i] {

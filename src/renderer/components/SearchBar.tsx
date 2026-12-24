@@ -282,7 +282,8 @@ export function SearchBar({
       className="gam-search-root"
       gap={8}
       wrap="nowrap"
-      style={{ flex: '100 1 0%', minWidth: 0, overflow: 'clip', overflowClipMargin: 24 }}
+      // -12px lines the search box up with the left panel's edge.
+      style={{ flex: '100 1 0%', minWidth: 0, marginLeft: -12, overflow: 'clip', overflowClipMargin: 24 }}
     >
       <style>{FILTER_CSS}</style>
       <style>{buildDropdownCss(isLight)}</style>
@@ -301,7 +302,7 @@ export function SearchBar({
             </ActionIcon>
           ) : null
         }
-        style={{ flex: '1 1 160px', minWidth: 96, maxWidth: 480 }}
+        style={{ flex: '1 1 160px', minWidth: 96, maxWidth: 492 }}
       />
       <Tooltip
         label={`Search is scoped to ${scopeLabel}. Switch libraries from the left sidebar.`}

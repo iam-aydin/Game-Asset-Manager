@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from 'react';
 import { ColorPicker, Divider, Group, NumberInput, Stack, Switch, Text, UnstyledButton } from '@mantine/core';
 import { notifications } from '@mantine/notifications';
-import { IconArrowBackUp } from '@tabler/icons-react';
+import { IconArrowBackUp, IconClipboard } from '@tabler/icons-react';
 import type { FileRecord } from '@shared/types';
 import { ipc } from '../ipc-client';
 import { formatBytes } from '../util/format';
@@ -655,6 +655,8 @@ interface ImagePreviewProps {
   srcOverride?: string;
   /** Where the pixels come from when saving / copying (needed with srcOverride). */
   bitmapOverride?: () => Promise<ImageBitmap>;
+  /** "Same as original" saves these bytes, not the library file (cover art lives inside a song). */
+  originalBlob?: Blob;
   /** Crisp pixel scaling + checkerboard, sized up to fit (for small icons). */
   pixelated?: boolean;
   /** Open the right-click menu here as soon as the viewer appears. */
@@ -666,6 +668,7 @@ export function ImagePreview({
   file,
   srcOverride,
   bitmapOverride,
+  originalBlob,
   pixelated = false,
   initialMenu = null
 }: ImagePreviewProps) {
@@ -960,7 +963,7 @@ export function ImagePreview({
   const doSaveAs = () =>
     run('Saving...', async () => {
       if (!edited) {
-        const p = await saveBlob(null, file.filename);
+        const p = await saveBlob(originalBlob ?? null, file.filename);
         if (p) notifications.show({ color: 'green', title: 'Saved', message: p });
         return;
       }
@@ -1130,7 +1133,7 @@ export function ImagePreview({
         saveRow('save-svg', 'SVG', () => void doConvert('svg'))
       ]
     },
-    { id: 'copy', label: 'Copy to Clipboard', onSelect: () => { setMenu(null); void doCopy(); } },
+    { id: 'copy', label: 'Copy to Clipboard', icon: <IconClipboard size={15} />, onSelect: () => { setMenu(null); void doCopy(); } },
     { id: 'show', label: 'Show in Folder', onSelect: () => { setMenu(null); doShow(); } },
     {
       id: 'resize',

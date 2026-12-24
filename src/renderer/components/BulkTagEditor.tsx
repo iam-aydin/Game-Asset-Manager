@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Autocomplete, Group, Pill, Stack, Text, Tooltip } from '@mantine/core';
 import type { TagWithCount } from '@shared/types';
 import { ipc } from '../ipc-client';
+import { suggestTags } from './tagSuggest';
 
 interface Props {
   libraryId: string;
@@ -70,8 +71,13 @@ export function BulkTagEditor({
 
   const presentNames = useMemo(() => new Set(tags.map((t) => t.name.toLowerCase())), [tags]);
   const suggestions = useMemo(
-    () => allTags.filter((t) => !presentNames.has(t.name.toLowerCase())).map((t) => t.name),
-    [allTags, presentNames]
+    () =>
+      suggestTags(
+        draft,
+        allTags.map((t) => t.name),
+        [...presentNames]
+      ),
+    [draft, allTags, presentNames]
   );
 
   const submit = async (raw: string) => {
@@ -138,13 +144,16 @@ export function BulkTagEditor({
       )}
       <Autocomplete
         size="xs"
+        radius="xl"
         placeholder={`Add tag to all ${total} files…`}
         value={draft}
         onChange={setDraft}
         data={suggestions}
+        filter={({ options }) => options} // already filtered, typos included
         onOptionSubmit={(value) => void submit(value)}
         onKeyDown={(e) => {
-          if (e.key === 'Enter') {
+          // With a suggestion highlighted, Enter picks it (onOptionSubmit).
+          if (e.key === 'Enter' && !e.currentTarget.getAttribute('aria-activedescendant')) {
             e.preventDefault();
             void submit(draft);
           }

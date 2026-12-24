@@ -42,7 +42,7 @@ export function registerAssetSchemes(): void {
     },
     {
       scheme: SCHEME_COVER,
-      privileges: { standard: true, secure: true, supportFetchAPI: true }
+      privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
     },
     {
       scheme: SCHEME_ASSET,
@@ -207,7 +207,9 @@ export function registerAssetProtocols(): void {
 
     const cover = await readAudioCover(abs);
     if (!cover) return notFound('No embedded cover');
-    return coverResponse(cover);
+    const res = coverResponse(cover);
+    res.headers.set('access-control-allow-origin', '*');
+    return res;
   });
 
   protocol.handle(SCHEME_FILE, async (req) => {

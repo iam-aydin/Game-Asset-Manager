@@ -51,6 +51,8 @@ import { ipc } from '../ipc-client';
 import { Switch } from '@mantine/core';
 import { savePreferences, usePreferences } from '../util/use-preferences';
 import { THEMES, DEFAULT_THEME_ID } from '../themes';
+import { LYRICS_FONTS, setLyricsFont, useLyricsFont } from '../util/lyrics-font';
+import { useAnchoredModal } from './anchoredModal';
 
 // Quick-pick file types for the "Add an external app" form, so an app like
 // Photoshop or Audacity can be registered without typing every extension.
@@ -485,6 +487,8 @@ function Property({
 
 interface Props {
   opened: boolean;
+  /** The button the window opens under. */
+  anchor?: React.RefObject<HTMLElement>;
   onClose: () => void;
   /** Active library id - used for cache management actions. */
   libraryId: string | null;
@@ -511,8 +515,10 @@ export function PreferencesModal({
   onClose,
   libraryId,
   themeId,
-  onThemeChange
+  onThemeChange,
+  anchor
 }: Props) {
+  const placement = useAnchoredModal(anchor, opened, 'right');
   const { prefs, reload } = usePreferences();
 
   useEffect(() => {
@@ -526,7 +532,7 @@ export function PreferencesModal({
       opened={opened}
       onClose={onClose}
       title="Preferences"
-      centered
+      {...placement}
       size="lg"
       radius={30}
       classNames={{ content: 'gam-root' }}
@@ -782,6 +788,8 @@ function ThemeSection({
 
       <GlassCategory />
 
+      <LyricsFontCategory />
+
       <LanguageCategory />
     </Stack>
   );
@@ -820,6 +828,30 @@ function GlassCategory() {
         <Switch checked={on} onChange={() => undefined} tabIndex={-1} style={{ pointerEvents: 'none' }} />
       </Property>
       </div>
+    </Category>
+  );
+}
+
+/** Lyrics font picker, shown inside the Theme tab. */
+function LyricsFontCategory() {
+  const font = useLyricsFont();
+  return (
+    <Category title="Lyrics">
+      <Property label="Lyrics font" hint="Changes song lyrics only, not the rest of the app.">
+        <Select
+          size="xs"
+          w={160}
+          value={font.value}
+          onChange={(v) => v && setLyricsFont(v)}
+          allowDeselect={false}
+          data={LYRICS_FONTS.map(({ value, label }) => ({ value, label }))}
+          renderOption={({ option }) => (
+            <span style={{ fontFamily: LYRICS_FONTS.find((f) => f.value === option.value)?.family }}>
+              {option.label}
+            </span>
+          )}
+        />
+      </Property>
     </Category>
   );
 }

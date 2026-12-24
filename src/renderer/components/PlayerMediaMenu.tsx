@@ -63,7 +63,8 @@ const GSEL_CSS = `
 const MARQUEE_PAUSE_MS = 1000;
 const MARQUEE_MS_PER_PX = 14;
 
-function Marquee({ text }: { text?: string }) {
+/** `once`: slide there and back a single time for each new text, then stay put. */
+export function Marquee({ text, once = false }: { text?: string; once?: boolean }) {
   const outer = useRef<HTMLSpanElement | null>(null);
   const inner = useRef<HTMLSpanElement | null>(null);
   useEffect(() => {
@@ -71,7 +72,9 @@ function Marquee({ text }: { text?: string }) {
     const i = inner.current;
     if (!o || !i) return undefined;
     let anim: Animation | null = null;
+    let done = false;
     const run = () => {
+      if (done) return; // resizing the player must not replay it
       if (anim) anim.cancel();
       anim = null;
       const shift = Math.ceil(i.scrollWidth - o.clientWidth);
@@ -90,8 +93,9 @@ function Marquee({ text }: { text?: string }) {
           { transform: away, offset: c, easing: 'ease-in-out' },
           { transform: 'translateX(0px)', offset: 1 }
         ],
-        { duration: total, iterations: Infinity, easing: 'linear' }
+        { duration: total, iterations: once ? 1 : Infinity, easing: 'linear' }
       );
+      if (once) anim.onfinish = () => (done = true);
     };
     run();
     const ro = new ResizeObserver(run);
@@ -101,7 +105,7 @@ function Marquee({ text }: { text?: string }) {
       ro.disconnect();
       if (anim) anim.cancel();
     };
-  }, [text]);
+  }, [text, once]);
   return (
     <span
       ref={outer}

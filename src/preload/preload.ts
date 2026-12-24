@@ -1,3 +1,4 @@
+import type { LocalLyrics, LyricsSaveResult, LyricsSearchResult, LyricsNameSearchResult, TranslateResult } from '@shared/lyrics';
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
 import { IPC, IPC_EVENT } from '@shared/ipc-channels';
 import type {
@@ -292,6 +293,8 @@ batchRename: (libraryId: string, plan: BatchRenameItem[]) =>
   },
   setTitleBarTheme: (theme: { color: string; symbolColor: string }) =>
     ipcRenderer.invoke('window:setTitleBarTheme', theme) as Promise<void>,
+  windowControl: (action: 'minimize' | 'maximize' | 'close') =>
+    ipcRenderer.invoke('window:control', action) as Promise<void>,
   setMiniMode: (on: boolean) =>
     ipcRenderer.invoke('window:setMiniMode', on) as Promise<void>,
   startMiniDrag: () => ipcRenderer.send('window:miniDragStart'),
@@ -304,6 +307,18 @@ batchRename: (libraryId: string, plan: BatchRenameItem[]) =>
     ipcRenderer.invoke('subtitles:list', libraryId, fileId) as Promise<
       { label: string; vtt: string }[]
     >,
+  getLyricsTranslation: (lines: string[]) =>
+    ipcRenderer.invoke('lyrics:getTranslation', lines) as Promise<string[] | null>,
+  translateLyrics: (lines: string[]) =>
+    ipcRenderer.invoke('lyrics:translate', lines) as Promise<TranslateResult>,
+  loadLyrics: (libraryId: string, fileId: number) =>
+    ipcRenderer.invoke('lyrics:load', libraryId, fileId) as Promise<LocalLyrics | null>,
+  searchLyrics: (libraryId: string, fileId: number, duration: number) =>
+    ipcRenderer.invoke('lyrics:search', libraryId, fileId, duration) as Promise<LyricsSearchResult>,
+  searchLyricsByName: (name: string) =>
+    ipcRenderer.invoke('lyrics:searchByName', name) as Promise<LyricsNameSearchResult>,
+  saveLyrics: (libraryId: string, fileId: number, text: string) =>
+    ipcRenderer.invoke('lyrics:save', libraryId, fileId, text) as Promise<LyricsSaveResult>,
   openContextMenu: (req: { x: number; y: number; state: unknown }) =>
     ipcRenderer.invoke('ctxmenu:open', req) as Promise<void>,
   getContextMenuInit: () =>

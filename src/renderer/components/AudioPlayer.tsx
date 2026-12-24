@@ -23,6 +23,7 @@ import {
 import {
   IconArrowsMaximize,
   IconArrowsMinimize,
+  IconMicrophone2,
   IconPlayerPause,
   IconPlayerPlay,
   IconPlayerSkipBack,
@@ -30,14 +31,17 @@ import {
   IconRepeat
 } from '@tabler/icons-react';
 import { MiniIcon, MiniOffIcon } from './PlayerIcons';
-import { MediaMenuSections, OutputDeviceList } from './PlayerMediaMenu';
+import { Marquee, MediaMenuSections, OutputDeviceList } from './PlayerMediaMenu';
 import { PlayerContextMenu } from './PlayerContextMenu';
+import { ToolsDialog } from './ToolsDialog';
+import { closeCoverForOtherSong, openCoverWindow } from './CoverWindow';
 import { applyOutput, outputStore, useAudioOutput } from './audioOutput';
 import type { CtxSnapshot } from './ContextMenuWindow';
 import { VIDEO_COMPACT_BAR, videoCompactBarCss } from '@shared/transition';
 import { useAutoHideBar } from '../util/autohide';
 import { useSmoothFullscreen as useTrueFullscreen } from '../util/useSmoothFullscreen';
 import { matchesAction } from '../keybinds';
+import { LyricsView } from './LyricsView';
 import { PlaybackIndicators, VolumeIcon, usePlaybackIndicators } from './PlaybackIndicators';
 import {
   Dim,
@@ -558,11 +562,20 @@ export function AudioPlayer({
 
   const [confirmResetOpen, setConfirmResetOpen] = useState(false);
 
+  // Lyrics view over the stage. Remembered, so the next song opens the same way.
+  const [showLyrics, setShowLyrics] = useState(() => localStorage.getItem('gam:showLyrics') === '1');
+  const toggleLyrics = () =>
+    setShowLyrics((on) => {
+      localStorage.setItem('gam:showLyrics', on ? '0' : '1');
+      return !on;
+    });
+
   // Panel Popover States
   // One menu now holds speed, pitch, EQ and reverb.
   const [fxOpen, setFxOpen] = useState(false);
   const [volumeOpen, setVolumeOpen] = useState(false);
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number } | null>(null);
+  const [convertOpen, setConvertOpen] = useState(false);
   const audioOut = useAudioOutput();
   useEffect(() => {
     void applyOutput(audioOut.deviceId, [audioCtxRef.current]);
@@ -634,6 +647,9 @@ export function AudioPlayer({
       probe.onerror = null;
     };
   }, [resolvedCoverUrl]);
+  useEffect(() => {
+    closeCoverForOtherSong(libraryId, fileId);
+  }, [libraryId, fileId]);
 
   // Refs for click outside & timer tracking
   const seekbarRef = useRef<HTMLDivElement | null>(null);
@@ -1528,7 +1544,7 @@ export function AudioPlayer({
     if (!el) return undefined;
     let acc = 0; // touchpads send many tiny deltas; a mouse notch is ~100
     const onWheel = (e: WheelEvent) => {
-      if ((e.target as HTMLElement | null)?.closest('[data-vp-controls]')) return;
+      if ((e.target as HTMLElement | null)?.closest('[data-vp-controls], [data-lyrics]')) return;
       e.preventDefault();
       e.stopPropagation();
       acc += e.deltaY;
@@ -1572,6 +1588,13 @@ export function AudioPlayer({
         const active = document.activeElement;
         const mine = !!scope && (scope.matches(':hover') || (!!active && scope.contains(active)));
         if (!mine) return;
+      }
+
+      if (hasStage && matchesAction(e, 'audio.lyrics')) {
+        e.preventDefault();
+        e.stopPropagation();
+        toggleLyrics();
+        return;
       }
 
       if (matchesAction(e, 'audio.fullscreenReal')) {
@@ -1845,14 +1868,19 @@ export function AudioPlayer({
         right: STAGE_INSET,
         bottom: isCompact ? 0 : barH + (compactAware ? 0 : STAGE_BAR_GAP),
         transition: `bottom ${VIDEO_COMPACT_BAR.durationMs}ms ${VIDEO_COMPACT_BAR.cssEasing}`,
-        cursor: 'pointer'
+        cursor: 'pointer',
+        containerType: 'size'
       }
     : {
         position: 'relative',
         height: fixedStageH,
         marginBottom: 10,
-        cursor: 'pointer'
+        cursor: 'pointer',
+        containerType: 'size'
       };
+
+  // Fullscreen lyrics cover the whole screen; the bar floats on top of them.
+  const lyricsFull = showLyrics && !!isFullscreen && fillStage;
 
   const stageNode = hasStage ? (
     <div
@@ -1866,9 +1894,20 @@ export function AudioPlayer({
         setVolumeOpen(false);
         openContextMenuAt(e);
       }}
-      style={stageStyle}
+      style={lyricsFull ? { ...stageStyle, top: 0, left: 0, right: 0, bottom: 0 } : stageStyle}
     >
       <VisualizerCanvas bars={44} analyser={analyser} isPlaying={isPlaying} />
+      {showLyrics && (
+        <LyricsView
+          libraryId={libraryId}
+          fileId={fileId}
+          currentTime={currentTime}
+          duration={duration}
+          onSeek={handleSeek}
+          edgeToEdge={lyricsFull}
+          bottomSpace={lyricsFull && !isCompact ? barH : 0}
+        />
+      )}
       <PlaybackIndicators api={pi} />
     </div>
   ) : null;
@@ -1905,7 +1944,15 @@ export function AudioPlayer({
               style={{ flexShrink: 0, ...collapseVars('42px', '16px') }}
             >
               <Box
+                title="Open cover art"
+                data-cover-toggle
+                onClick={(e) => {
+                  e.stopPropagation();
+                  const from = e.currentTarget.getBoundingClientRect();
+                  void openCoverWindow({ libraryId, fileId, filename, url: resolvedCoverUrl, from });
+                }}
                 style={{
+                  cursor: 'pointer',
                   width: 42,
                   height: 42,
                   borderRadius: 8,
@@ -1952,8 +1999,8 @@ export function AudioPlayer({
             className={VIDEO_COMPACT_BAR.collapseClassName}
             style={{ flexShrink: 1, flexGrow: 0, minWidth: 0, overflow: 'hidden', ...collapseVars('180px', '16px') }}
           >
-            <Text size="xs" fw={700} truncate>
-              {filename}
+            <Text component="div" size="xs" fw={700}>
+              <Marquee text={filename} once />
             </Text>
             <Text size="10px" c="dimmed" style={{ fontFamily: 'monospace' }}>
               {formatTime(currentTime)} / {formatTime(duration)}
@@ -2032,7 +2079,7 @@ export function AudioPlayer({
           {/* Controls */}
           <div
             className={VIDEO_COMPACT_BAR.collapseClassName}
-            style={{ flexShrink: 0, ...collapseVars('430px', '0px', '16px') }}
+            style={{ flexShrink: 0, ...collapseVars('464px', '0px', '16px') }}
           >
           <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
             {/* Repeat / Loop Toggle — hover + scroll: up turns it on, down turns it off */}
@@ -2085,6 +2132,20 @@ export function AudioPlayer({
                 <IconRepeat size={16} />
               </ActionIcon>
             </Tooltip>
+
+            {hasStage && (
+              <Tooltip label={showLyrics ? 'Hide lyrics (Y)' : 'Show lyrics (Y)'} withinPortal>
+                <ActionIcon
+                  variant={showLyrics ? 'filled' : 'subtle'}
+                  color={showLyrics ? 'indigo' : 'gray'}
+                  size="md"
+                  onClick={toggleLyrics}
+                  aria-label="Toggle lyrics"
+                >
+                  <IconMicrophone2 size={16} />
+                </ActionIcon>
+              </Tooltip>
+            )}
 
             {/* One menu: Speed, Pitch, Equalizer, Reverb (shared with VideoPlayer) */}
             <PlayerSettingsMenu
@@ -2360,8 +2421,34 @@ export function AudioPlayer({
                   </UnstyledButton>
                 </Stack>
               )
+            },
+            {
+              id: 'tools',
+              label: 'Tools',
+              separator: true,
+              children: [
+                {
+                  id: 'tool-aconvert',
+                  label: 'Convert audio...',
+                  onSelect: () => {
+                    setCtxMenu(null);
+                    setConvertOpen(true);
+                  }
+                }
+              ]
             }
           ]}
+        />
+      )}
+      {convertOpen && (
+        <ToolsDialog
+          tool="aconvert"
+          libraryId={libraryId}
+          fileId={fileId}
+          filename={filename}
+          upscalerOn={false}
+          getTime={() => 0}
+          onClose={() => setConvertOpen(false)}
         />
       )}
 

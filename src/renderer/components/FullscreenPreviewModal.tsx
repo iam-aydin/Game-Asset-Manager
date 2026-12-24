@@ -317,6 +317,13 @@ const modalStyles = {
   }
 };
 
+  // Hide the window buttons while this viewer is open (see WindowControls).
+  useEffect(() => {
+    if (!opened) return undefined;
+    document.documentElement.setAttribute('data-gam-viewer-full', '');
+    return () => document.documentElement.removeAttribute('data-gam-viewer-full');
+  }, [opened]);
+
   if (!file || !libraryId) {
     return (
       <Modal

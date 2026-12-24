@@ -6,6 +6,7 @@ import {
   type CSSProperties,
   type ReactNode
 } from 'react';
+import { EXIT_MINI_EVENT } from './WindowControls';
 import { AudioPlayer, type AudioQueueControls } from './AudioPlayer';
 import { TextPreview } from './TextPreview';
 import { ImagePreview } from './ImagePreview';
@@ -31,13 +32,10 @@ import {
   IconMaximize,
   IconMinimize,
   IconAlertTriangle,
-  IconArrowRight,
   IconCamera,
   IconChevronDown,
   IconChevronUp,
-  IconRefresh,
-  IconPinned,
-  IconPinnedOff
+  IconRefresh
 } from '@tabler/icons-react';
 import { notifications } from '@mantine/notifications';
 import type { FileRecord } from '@shared/types';
@@ -175,7 +173,6 @@ export function PreviewPane({
   onRerenderThumb,
   activeAudio,
   onMiniModeChange,
-  themeButton,
   audioQueue
 }: Props) {
   const viewerRef = useRef<ModelViewerHandle>(null);
@@ -265,7 +262,7 @@ export function PreviewPane({
 
   // GAM-MINI-IDLE: with the options hidden, the header buttons fade out after 1 s
   // without mouse movement (same rule as the video slider) and return on movement.
-  const [miniUiShown, setMiniUiShown] = useState(true);
+  const [, setMiniUiShown] = useState(true);
   const miniUiHoverRef = useRef(false);
   const miniUiTimerRef = useRef<number | undefined>(undefined);
   const armMiniUiHide: () => void = useCallback(() => {
@@ -302,7 +299,7 @@ export function PreviewPane({
 
   // Always-on-top applies to the mini player only. Default ON each time you
   // enter it; Ctrl+T toggles it.
-  const [pinned, setPinned] = useState(true);
+  const [, setPinned] = useState(true);
   const pinnedRef = useRef(true);
   const transitioningRef = useRef(false);
   // A toggle requested while the window is still animating. Instead of being
@@ -365,6 +362,16 @@ export function PreviewPane({
     [applyMini]
   );
 
+
+  // The ↖ window button in mini mode does what the I key does.
+  useEffect(() => {
+    const onExit = () => {
+      setLayout('normal');
+      toggleMini(false);
+    };
+    window.addEventListener(EXIT_MINI_EVENT, onExit);
+    return () => window.removeEventListener(EXIT_MINI_EVENT, onExit);
+  }, [toggleMini]);
 
   const toggleFullscreen = useCallback(() => {
     if (miniRef.current) {
@@ -586,6 +593,15 @@ export function PreviewPane({
     ro.observe(el);
     resizeObserverRef.current = ro;
   }, []);
+
+  // Hide the window buttons while a viewer fills the window (see WindowControls).
+  // Must stay above the early return below (rules of hooks).
+  const viewerFull = !!file && !!libraryId && layout === 'full' && !mini;
+  useEffect(() => {
+    if (!viewerFull) return undefined;
+    document.documentElement.setAttribute('data-gam-viewer-full', '');
+    return () => document.documentElement.removeAttribute('data-gam-viewer-full');
+  }, [viewerFull]);
 
   if (!file || !libraryId) {
     return (
@@ -1031,17 +1047,6 @@ export function PreviewPane({
                 pointerEvents: 'none'
               }}
             />
-            {/* Back button: rounded top-right corner (matches the window's
-                corner), red on hover, same in light and dark */}
-            <style>{`
-              .gam-mini-back {
-                border-radius: 0 8px 0 0 !important;
-              }
-              .gam-mini-back:hover {
-                background-color: #f30000b0 !important;
-                color: #ffffff !important;
-              }
-            `}</style>
             {/* Filename: slides toward the left edge and fades out */}
             <Text
               size="xs"
@@ -1051,6 +1056,7 @@ export function PreviewPane({
                 position: 'relative',
                 flex: 1,
                 minWidth: 0,
+                marginRight: 92, // room for the window buttons
                 opacity: hideChrome ? 0 : 1,
                 transform: hideChrome
                   ? `translateX(-${MINI_CHROME_TRANSITION.titleSlidePx}px)`
@@ -1062,71 +1068,6 @@ export function PreviewPane({
               {file.filename}
             </Text>
 
-            {/* Header buttons: never hidden. When the interface is hidden they
-                get their own backing so they stay readable over the viewer. */}
-            <div
-              onMouseEnter={() => {
-                miniUiHoverRef.current = true;
-              }}
-              onMouseLeave={() => {
-                miniUiHoverRef.current = false;
-                if (mini && miniChromeHidden) armMiniUiHide();
-              }}
-              style={{
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                height: MINI_HEADER_H,
-                paddingLeft: 6,
-                opacity: hideChrome && !miniUiShown ? 0 : 1,
-                pointerEvents: hideChrome && !miniUiShown ? 'none' : 'auto',
-                filter: hideChrome && !miniUiShown ? 'blur(4px)' : 'none',
-                borderRadius: '0 0 0 8px',
-                // GAM-HEADER-GLASS: buttons stay; when the interface is hidden they sit on glass.
-                background: hideChrome ? 'rgba(128, 128, 128, 0.16)' : 'transparent',
-                backdropFilter: hideChrome ? 'blur(16px) saturate(170%)' : 'none',
-                WebkitBackdropFilter: hideChrome ? 'blur(16px) saturate(170%)' : 'none',
-                boxShadow: hideChrome
-                  ? 'inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 6px 18px rgba(0, 0, 0, 0.28)'
-                  : 'none',
-                borderLeft: hideChrome ? '1px solid rgba(255, 255, 255, 0.16)' : '1px solid transparent',
-                borderBottom: hideChrome ? '1px solid rgba(255, 255, 255, 0.16)' : '1px solid transparent',
-                transition:
-                  chromeT('background-color', 'background', 'backdrop-filter', '-webkit-backdrop-filter', 'box-shadow', 'border-color') +
-                  ', opacity 260ms ease, filter 260ms ease'
-              }}
-            >
-              <Tooltip
-                label={pinned ? 'Always on top: ON (Ctrl+T)' : 'Always on top: OFF (Ctrl+T)'}
-                withinPortal
-              >
-                <ActionIcon
-                  variant="subtle"
-                  color={pinned ? 'indigo' : 'gray'}
-                  size="sm"
-                  onClick={togglePinned}
-                  aria-label="Toggle always on top"
-                >
-                  {pinned ? <IconPinned size={14} /> : <IconPinnedOff size={14} />}
-                </ActionIcon>
-              </Tooltip>
-              {/* Same theme button + dropdown as the main toolbar */}
-              {themeButton}
-              <Tooltip label="Back to full window (I / Esc)" withinPortal>
-                <ActionIcon
-                  className="gam-mini-back"
-                  variant="subtle"
-                  color="gray"
-                  size="sm"
-                  onClick={() => toggleMini(false)}
-                  aria-label="Back to full window"
-                  style={{ width: 34, height: MINI_HEADER_H }}
-                >
-                  <IconArrowRight size={14} />
-                </ActionIcon>
-              </Tooltip>
-            </div>
           </div>
           </div>
         )}

@@ -10,6 +10,7 @@ import { registerPreferencesIpc } from '@main/ipc/preferences';
 import { registerExportIpc } from '@main/ipc/export';
 import { registerFoldersIpc } from '@main/ipc/folders';
 import { registerSubtitlesIpc } from '@main/ipc/subtitles';
+import { registerLyricsIpc } from '@main/ipc/lyrics';
 import { registerVideoFallbackIpc } from '@main/ipc/video-fallback';
 import { registerContextMenuIpc } from '@main/ipc/context-menu';
 import { registerToolsIpc } from '@main/ipc/tools';
@@ -323,6 +324,15 @@ function registerWindowIpc(): void {
     }
   );
 
+  ipcMain.handle('window:control', (e, action: 'minimize' | 'maximize' | 'close') => {
+    const win = BrowserWindow.fromWebContents(e.sender);
+    if (!win || win.isDestroyed()) return;
+    if (action === 'minimize') win.minimize();
+    else if (action === 'close') win.close();
+    else if (win.isMaximized()) win.unmaximize();
+    else win.maximize();
+  });
+
   ipcMain.handle('window:setMiniAlwaysOnTop', (e, on: boolean) => {
     const win = BrowserWindow.fromWebContents(e.sender);
     if (!win || win.isDestroyed() || !savedWindowState.has(win)) return;
@@ -372,12 +382,10 @@ function createMainWindow(): BrowserWindow {
       ? { backgroundColor: '#00000000', backgroundMaterial: GLASS_MATERIAL }
       : { backgroundColor: SOLID_BACKGROUND }),
     title: 'Game Asset Manager',
-    // Hidden title bar: Windows draws only its minimize/maximize/close buttons,
-    // on top of our own top bar. Colors follow the theme (see window:setTitleBarTheme).
+    // Hidden title bar: the window buttons are our own (WindowControls.tsx).
     ...(process.platform !== 'darwin'
       ? {
-          titleBarStyle: 'hidden' as const,
-          titleBarOverlay: { color: SOLID_BACKGROUND, symbolColor: '#ececee', height: 43 }
+          titleBarStyle: 'hidden' as const
         }
       : {}),
     // No native File/Edit/View/Window/Help bar on Windows/Linux. macOS keeps
@@ -504,6 +512,7 @@ void app.whenReady().then(() => {
   safeStep('ipc window', registerWindowIpc);
   safeStep('ipc folders', registerFoldersIpc);
   safeStep('ipc subtitles', registerSubtitlesIpc);
+  safeStep('ipc lyrics', registerLyricsIpc);
   safeStep('ipc video-fallback', registerVideoFallbackIpc);
   safeStep('ipc context-menu', registerContextMenuIpc);
   safeStep('ipc tools', registerToolsIpc);

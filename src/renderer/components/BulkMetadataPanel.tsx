@@ -11,12 +11,12 @@ import {
 } from '@mantine/core';
 import {
   IconArrowsLeftRight,
-  IconCircleMinus,
   IconEdit,
   IconPlayerPlay,
   IconPlayerStop,
   IconRefresh,
-  IconRotateClockwise
+  IconRotateClockwise,
+  IconTrash
 } from '@tabler/icons-react';
 import type {
   CollectionRecord,
@@ -313,9 +313,10 @@ export function BulkMetadataPanel({
             <Tooltip label="Remove selected from this collection">
               <Button
                 size="xs"
+                radius="xl"
                 variant="light"
                 color="red"
-                leftSection={<IconCircleMinus size={14} />}
+                rightSection={<IconTrash size={14} />}
                 onClick={() => void onRemoveFromCollection(activeCollectionId, fileIds)}
               >
                 Remove from collection
