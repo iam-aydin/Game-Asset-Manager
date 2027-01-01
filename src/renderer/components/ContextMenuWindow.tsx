@@ -43,7 +43,7 @@ export interface CtxSnapshot {
     font?: string;
   };
   subPresets?: string[];
-  up?: { mode: string; hq: boolean };
+  up?: { mode: string; hq: boolean; fg: number; sharp: number; algo: string };
   defaults: { vfx?: Vfx; afx: Afx };
 }
 
@@ -115,16 +115,27 @@ export function ContextMenuWindow() {
     />
   );
 
-  const upPanel = (u: { mode: string; hq: boolean }) => {
-    const setUp = (partial: Partial<{ mode: string; hq: boolean }>) => {
-      patch((p) => ({ ...p, up: { ...(p.up as { mode: string; hq: boolean }), ...partial } }));
+  const upPanel = (u: { mode: string; hq: boolean; fg: number; sharp: number; algo: string }) => {
+    const setUp = (partial: Partial<{ mode: string; hq: boolean; fg: number; sharp: number; algo: string }>) => {
+      patch((p) => ({ ...p, up: { ...(p.up as { mode: string; hq: boolean; fg: number; sharp: number; algo: string }), ...partial } }));
       send({ op: 'up', partial });
     };
     return (
       <Stack gap={8}>
+        <FxSlider
+          label="Sharpness"
+          display={u.sharp > 0 ? `${u.sharp}x` : 'Off'}
+          value={u.sharp}
+          min={0}
+          max={10}
+          step={0.25}
+          onChange={(x) => setUp({ sharp: x })}
+        />
+        <GlassSegmented value={u.algo} onChange={(a) => setUp({ algo: a })} data={['cas', 'rcas', 'nis'].map((a) => ({ value: a, label: a.toUpperCase() }))} />
+        <Text size="xs">Upscale (Anime4K)</Text>
         <GlassSegmented
           value={u.mode}
-          onChange={(m) => setUp({ mode: m })}
+          onChange={(m) => setUp(m === 'off' ? { mode: m } : { mode: m, fg: 0 })}
           data={[
             { value: 'off', label: 'Off' },
             { value: 'C', label: u.hq ? 'Very High' : 'Low' },
@@ -133,6 +144,12 @@ export function ContextMenuWindow() {
           ]}
         />
         <Switch size="xs" label="Higher quality (slower)" checked={u.hq} onChange={(e) => setUp({ hq: e.currentTarget.checked })} />
+        <Text size="xs">Frame Gen</Text>
+        <GlassSegmented
+          value={String(u.fg)}
+          onChange={(x) => setUp(x === '0' ? { fg: 0 } : { fg: Number(x), mode: 'off' })}
+          data={['0', '2', '3', '4'].map((x) => ({ value: x, label: x === '0' ? 'Off' : `${x}x` }))}
+        />
         <Text size="10px" c="dimmed">
           For anime and cartoons. Low = light touch, High = strongest cleanup. Heavy on the GPU.
         </Text>
@@ -430,7 +447,7 @@ export function ContextMenuWindow() {
             </Stack>
           )
         },
-        ...(s.up ? [{ id: 'upscale', label: 'Upscale', width: 290, content: upPanel(s.up) }] : [])
+        ...(s.up ? [{ id: 'upscale', label: 'Enhance', width: 290, content: upPanel(s.up) }] : [])
       ]
     });
   }

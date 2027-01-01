@@ -450,6 +450,10 @@ export function App() {
   // shift-range lives in a ref so it doesn't trigger re-renders.
   const [selectedFileIds, setSelectedFileIds] = useState<Set<number>>(() => new Set());
   const [activeAudio, setActiveAudio] = useState<{ fileId: number; autoPlay: boolean } | null>(null);
+  const { prefs } = usePreferences();
+  // 'double': a click only selects (metadata), a double click opens in the preview.
+  const openOnDouble = (prefs?.openWith ?? 'double') === 'double';
+  const [openedFileId, setOpenedFileId] = useState<number | null>(null);
   const [primaryFileId, setPrimaryFileId] = useState<number | null>(null);
   const selectionAnchorRef = useRef<number | null>(null);
   // Play queue ("Play as playlist"): ids of the queued audio files in play order.
@@ -1248,6 +1252,7 @@ export function App() {
     const first = files[0];
     setSelectedFileIds(new Set([first.id]));
     setPrimaryFileId(first.id);
+    setOpenedFileId(first.id);
     selectionAnchorRef.current = first.id;
 
     // Select initial audio/video file on folder load WITHOUT starting playback
@@ -1790,6 +1795,28 @@ export function App() {
     return () => window.removeEventListener('click', onClick);
   }, []);
 
+  // Show a file in the preview; audio / video start playing.
+  const openFile = useCallback(
+    (fileId: number) => {
+      const file = files.find((f) => f.id === fileId);
+      if (!file) return;
+      // Queue running: opening a queued track jumps to it, any other file ends the queue.
+      setPlayQueue((q) => {
+        if (!q) return q;
+        const i = q.ids.indexOf(fileId);
+        return i < 0 ? null : { ...q, index: i };
+      });
+      setSelectedFileIds(new Set([fileId]));
+      setPrimaryFileId(fileId);
+      setOpenedFileId(fileId);
+      selectionAnchorRef.current = fileId;
+      if (isPlayableMediaExt(file.ext)) {
+        setActiveAudio({ fileId: file.id % LIB_ID_SPAN, autoPlay: true });
+      }
+    },
+    [files]
+  );
+
   // Single source of truth for tile-click selection logic, shared by every
   // ThumbGrid interaction. Shift-range walks the visible `files` array between
   // the anchor and the click target (inclusive).
@@ -1839,22 +1866,13 @@ export function App() {
         return;
       }
 
-      // 3. Normal Left Click: Select file; audio/video autoplay
-      // Queue running: clicking a queued track jumps to it, any other file ends the queue.
-      setPlayQueue((q) => {
-        if (!q) return q;
-        const i = q.ids.indexOf(fileId);
-        return i < 0 ? null : { ...q, index: i };
-      });
+      // 3. Normal Left Click: select; in single-click mode also open.
       setSelectedFileIds(new Set([fileId]));
       setPrimaryFileId(fileId);
       selectionAnchorRef.current = fileId;
-
-      if (clickedFile && isPlayableMediaExt(clickedFile.ext)) {
-        setActiveAudio({ fileId: clickedFile.id % LIB_ID_SPAN, autoPlay: true });
-      }
+      if (!openOnDouble && clickedFile) openFile(fileId);
     },
-    [files, primaryFileId]
+    [files, primaryFileId, openOnDouble, openFile]
   );
 
   // Right-click on a tile: open the bulk context menu. Per user preference,
@@ -1887,6 +1905,7 @@ export function App() {
     if (id === undefined) return;
     setPlayQueue({ ids, index });
     setPrimaryFileId(id);
+    setOpenedFileId(id);
     setActiveAudio({ fileId: id % LIB_ID_SPAN, autoPlay: true });
   }, []);
 
@@ -2962,6 +2981,15 @@ export function App() {
         }
       }
 
+      // Enter = open the selected file (double-click mode).
+      if (e.key === 'Enter' && !mod && !e.shiftKey && !e.altKey && openOnDouble) {
+        if (selectedFileIds.size === 1 && primaryFileId != null) {
+          e.preventDefault();
+          openFile(primaryFileId);
+          return;
+        }
+      }
+
       // Arrow nav (left/right linearly through the visible files array)
       if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
         if (files.length === 0) return;
@@ -2992,6 +3020,8 @@ export function App() {
     handleBulkSetRating,
     handleBulkSetColorLabel,
     handleTileClick,
+    openOnDouble,
+    openFile,
     requestDelete,
     performDuplicate,
     createFolderQuick,
@@ -3202,7 +3232,6 @@ export function App() {
     [selectedLibraryId]
   );
 
-  const { prefs } = usePreferences();
   const printBeds = prefs?.printBeds ?? [];
   const activeBed = selectedBedId ? printBeds.find((b) => b.id === selectedBedId) ?? null : null;
 
@@ -3498,6 +3527,8 @@ export function App() {
         selectedIds={selectedFileIds}
         primaryId={primaryFileId}
         onTileClick={handleTileClick}
+        onOpenFile={openOnDouble ? openFile : undefined}
+        onSelectFiles={selectFileIds}
         onTileContextMenu={handleTileContextMenu}
       />
     </Stack>
@@ -3531,6 +3562,7 @@ export function App() {
       primaryId={primaryFileId}
       thumbVersions={thumbVersions}
       onTileClick={handleTileClick}
+      onOpenFile={openOnDouble ? openFile : undefined}
       onTileContextMenu={handleTileContextMenu}
     />
   );
@@ -3606,11 +3638,18 @@ export function App() {
       )}
     </Stack>
   );
+  // What the preview shows. Falls back to the selection if the opened file is gone.
+  const openedFile = useMemo(() => {
+    const f = openOnDouble ? files.find((x) => x.id === openedFileId) : undefined;
+    return f ? decodeFileRecord(f) : null;
+  }, [files, openedFileId, openOnDouble]);
+  const previewFile = openedFile ?? primaryFile;
+
   const previewPane = (
     <PreviewPane
     
-      libraryId={primaryFile?.libraryId ?? selectedLibraryId}
-      file={primaryFile}
+      libraryId={previewFile?.libraryId ?? selectedLibraryId}
+      file={previewFile}
       selectionCount={selectedFileIds.size}
       lightingStyle={lightingStyle}
       onLightingStyleChange={setLightingStyleState}

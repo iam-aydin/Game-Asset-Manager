@@ -129,6 +129,13 @@ export function registerPreferencesIpc(): void {
       // Apply the saved level immediately so renderer-driven changes don't
       // require a restart to take effect on main-side logs.
       setLogLevel(prefs.logLevel ?? DEFAULT_LOG_LEVEL);
+      if (process.platform === 'win32' && app.isPackaged) {
+        const on = prefs.launchAtLogin === true;
+        app.setLoginItemSettings({
+          openAtLogin: on,
+          args: on && prefs.openWindowAtLogin !== true ? ['--hidden'] : []
+        });
+      }
     }
   });
 

@@ -1,6 +1,7 @@
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ActionIcon, Group, Menu, Text } from '@mantine/core';
 import { IconCheck, IconCircleFilled, IconPlus, IconStarFilled } from '@tabler/icons-react';
+import { useTypeAhead } from '../util/type-ahead';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { FileRecord, FolderTreeNode } from '@shared/types';
 import { COLOR_LABEL_HEX } from '@shared/ratings';
@@ -19,6 +20,9 @@ interface Props {
   primaryId: number | null;
   thumbVersions: ReadonlyMap<number, number>;
   onTileClick: (fileId: number, modifiers: TileClickModifiers) => void;
+  /** Double click (only set in double-click mode). */
+  onOpenFile?: (fileId: number) => void;
+  onSelectFiles?: (ids: number[]) => void;
   onTileContextMenu?: (fileId: number, x: number, y: number) => void;
   /** Subfolders shown first, as rows above the files. */
   folders?: FolderTreeNode[];
@@ -208,6 +212,8 @@ export function FileListView({
   primaryId,
   thumbVersions,
   onTileClick,
+  onOpenFile,
+  onSelectFiles,
   onTileContextMenu,
   folders,
   onOpenFolder,
@@ -240,6 +246,29 @@ export function FileListView({
     estimateSize: () => ROW_HEIGHT,
     overscan: 12
   });
+
+  // Press a letter / number: select the next folder or file starting with it.
+  useTypeAhead(
+    () => [...folderList.map((f) => f.name), ...files.map((f) => f.filename)],
+    () => {
+      const focused = (document.activeElement as HTMLElement | null)?.dataset.dropPath;
+      const fi = folderList.findIndex((f) => f.path === focused);
+      if (fi >= 0) return fi;
+      const i = files.findIndex((f) => f.id === primaryId);
+      return i >= 0 && selectedIds.has(files[i].id) ? folderCount + i : -1;
+    },
+    (i) => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      virtualizer.scrollToIndex(i);
+      if (i >= folderCount) return onSelectFiles?.([files[i - folderCount].id]);
+      onSelectFiles?.([]);
+      // Folder rows are highlighted by focus; wait for the row to be rendered.
+      window.setTimeout(() => {
+        const rows = scrollRef.current?.querySelectorAll<HTMLElement>('[data-drop-path]');
+        rows?.forEach((r) => r.dataset.dropPath === folderList[i].path && r.focus());
+      }, 50);
+    }
+  );
 
   const beginDrag = (
     e: React.MouseEvent,
@@ -287,6 +316,7 @@ export function FileListView({
   return (
     <div
       ref={scrollRef}
+      data-file-browser
       style={{
         flex: 1,
         minHeight: 0,
@@ -345,6 +375,7 @@ export function FileListView({
               isPrimary={primaryId === file.id}
               onMouseDown={(e) => beginDrag(e, file, null)}
               style={{ transform: `translateY(${vRow.start}px)` }}
+              onDoubleClick={() => onOpenFile?.(file.id)}
               onClick={(e) =>
                 onTileClick(file.id, {
                   shift: e.shiftKey,
@@ -482,6 +513,7 @@ function Row({
   isPrimary,
   style,
   onClick,
+  onDoubleClick,
   onContextMenu,
   onMouseDown
 }: {
@@ -493,6 +525,7 @@ function Row({
   isPrimary: boolean;
   style?: React.CSSProperties;
   onClick: (e: React.MouseEvent) => void;
+  onDoubleClick?: () => void;
   onContextMenu: (e: React.MouseEvent) => void;
   onMouseDown?: (e: React.MouseEvent) => void;
 }) {
@@ -504,6 +537,7 @@ function Row({
     <button
       type="button"
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onMouseDown={onMouseDown}
       title={file.relPath}

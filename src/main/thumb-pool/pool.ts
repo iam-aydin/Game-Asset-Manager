@@ -92,6 +92,17 @@ export class ThumbPool {
     });
   }
 
+  /** Frees the hidden render windows (RAM) while the app sits in the tray. Respawns lazily on the next render. */
+  releaseIdleWorkers(): void {
+    for (const w of [...this.workers]) {
+      if (w.currentJob === null && !w.destroyed) {
+        this.destroyWorker(w, new Error(WORKER_SHUTDOWN_ERROR));
+        const idx = this.workers.indexOf(w);
+        if (idx >= 0) this.workers.splice(idx, 1);
+      }
+    }
+  }
+
   async shutdown(): Promise<void> {
     this.shuttingDown = true;
     while (this.waitQueue.length > 0) {

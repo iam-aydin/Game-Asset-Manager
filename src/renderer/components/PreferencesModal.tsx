@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useState, type ReactNode, useLayoutEffect } from 'react';
 import {
   ActionIcon,
   Badge,
@@ -31,6 +31,7 @@ import {
   IconMoon,
   IconPalette,
   IconCube,
+  IconPointer,
   IconSun,
   IconTrash
 } from '@tabler/icons-react';
@@ -144,31 +145,52 @@ const MODAL_CSS = `
 .gam-root .mantine-Modal-title { font-size: 15px; font-weight: 600; color: var(--gam-text); }
 .gam-root .mantine-Modal-close { border-radius: 50%; color: var(--gam-dim); }
 .gam-root .mantine-Modal-close:hover { background: var(--gam-hover); color: var(--gam-text); }
-.gam-root {
-  display: flex !important;
-  flex-direction: column !important;
-  overflow: hidden !important;
-}
-.gam-root .mantine-Modal-header { flex: 0 0 auto; }
-.gam-root .mantine-Modal-body {
-  padding: 0;
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  scrollbar-width: thin;
-  scrollbar-color: color-mix(in srgb, var(--gam-dim) 45%, transparent) transparent;
-}
-.gam-root .mantine-Modal-body::-webkit-scrollbar { width: 8px; }
-.gam-root .mantine-Modal-body::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
-.gam-root .mantine-Modal-body::-webkit-scrollbar-thumb {
-  background: color-mix(in srgb, var(--gam-dim) 45%, transparent);
-  border-radius: 999px;
+.gam-root {
+
+  display: flex !important;
+
+  flex-direction: column !important;
+
+  overflow: hidden !important;
+
+}
+
+.gam-root .mantine-Modal-header { flex: 0 0 auto; }
+
+.gam-root .mantine-Modal-body {
+
+  padding: 0;
+
+  flex: 1 1 auto;
+
+  min-height: 0;
+
+  overflow-y: auto;
+
+  scrollbar-width: thin;
+
+  scrollbar-color: color-mix(in srgb, var(--gam-dim) 45%, transparent) transparent;
+
+}
+
+.gam-root .mantine-Modal-body::-webkit-scrollbar { width: 8px; }
+
+.gam-root .mantine-Modal-body::-webkit-scrollbar-track { background: transparent; margin: 6px 0; }
+
+.gam-root .mantine-Modal-body::-webkit-scrollbar-thumb {
+
+  background: color-mix(in srgb, var(--gam-dim) 45%, transparent);
+
+  border-radius: 999px;
+
 }
 
 /* Pill tabs */
+.gam-root .mantine-Tabs-list::-webkit-scrollbar { display: none; }
 .gam-root .mantine-Tabs-list {
   flex-wrap: nowrap;
   overflow-x: auto;
+  scrollbar-width: none;
   background: var(--gam-header);
   padding: 0 16px 10px;
   gap: 4px;
@@ -191,6 +213,13 @@ const MODAL_CSS = `
 .gam-root .mantine-Tabs-tabSection { margin-inline-end: 6px !important; }
 .gam-root .mantine-Tabs-tab:focus-visible { outline: 2px solid var(--gam-accent); outline-offset: 1px; }
 .gam-root .mantine-Tabs-panel { background: var(--gam-window); padding: 16px; min-height: 420px; }
+
+/* Smooth height change between tabs */
+.gam-autoheight {
+  overflow: hidden;
+  background: var(--gam-window);
+  transition: height 500ms cubic-bezier(0.4, 0, 0.2, 1);
+}
 
 /* Categories and property rows */
 .gam-cat { border-radius: 22px; overflow: hidden; background: var(--gam-panel); }
@@ -505,6 +534,29 @@ interface Props {
   onThemeChange?: (id: ThemeId) => void;
 }
 
+/** Follows the height of its content, so a change animates instead of jumping. */
+function AutoHeight({ children }: { children: ReactNode }) {
+  const [inner, setInner] = useState<HTMLDivElement | null>(null);
+  const [height, setHeight] = useState<number>();
+
+  useLayoutEffect(() => {
+    if (!inner) return undefined;
+    const update = () => setHeight(inner.offsetHeight);
+    update();
+    const observer = new ResizeObserver(update);
+    observer.observe(inner);
+    return () => observer.disconnect();
+  }, [inner]);
+
+  return (
+    <div className="gam-autoheight" style={{ height }}>
+      <div ref={setInner} style={{ display: 'flow-root' }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
 /**
  * Tabbed settings modal. Each tab is a self-contained section that reads
  * from the live prefs and writes back via savePreferences (which broadcasts
@@ -533,7 +585,7 @@ export function PreferencesModal({
       onClose={onClose}
       title="Preferences"
       {...placement}
-      size="lg"
+      size={624}
       radius={30}
       classNames={{ content: 'gam-root' }}
       overlayProps={{ color: '#000', opacity: 0.4, blur: 3 }}
@@ -542,6 +594,9 @@ export function PreferencesModal({
 
       <Tabs defaultValue="quality" keepMounted={false} variant="unstyled">
         <Tabs.List>
+          <Tabs.Tab value="general" leftSection={<IconPointer size={16} />}>
+            General
+          </Tabs.Tab>
           <Tabs.Tab value="quality" leftSection={<IconCube size={16} />}>
             3D Quality
           </Tabs.Tab>
@@ -559,29 +614,34 @@ export function PreferencesModal({
           </Tabs.Tab>
         </Tabs.List>
 
-        <Tabs.Panel value="quality">
-          <RenderQualitySection prefs={prefs} />
-        </Tabs.Panel>
-        <Tabs.Panel value="theme">
-          <ThemeSection
-            prefs={prefs}
-            themeId={themeId}
-            onThemeChange={onThemeChange}
-          />
-        </Tabs.Panel>
-        <Tabs.Panel value="apps">
-          <ExternalAppsSection prefs={prefs} onChanged={reload} />
-        </Tabs.Panel>
-        <Tabs.Panel value="data">
-          <Stack gap="md">
-            <DataSection />
-            <CacheSection libraryId={libraryId} />
-            <LogsSection prefs={prefs} />
-          </Stack>
-        </Tabs.Panel>
-        <Tabs.Panel value="about">
-          <AboutSection />
-        </Tabs.Panel>
+        <AutoHeight>
+          <Tabs.Panel value="general">
+            <GeneralSection prefs={prefs} />
+          </Tabs.Panel>
+          <Tabs.Panel value="quality">
+            <RenderQualitySection prefs={prefs} />
+          </Tabs.Panel>
+          <Tabs.Panel value="theme">
+            <ThemeSection
+              prefs={prefs}
+              themeId={themeId}
+              onThemeChange={onThemeChange}
+            />
+          </Tabs.Panel>
+          <Tabs.Panel value="apps">
+            <ExternalAppsSection prefs={prefs} onChanged={reload} />
+          </Tabs.Panel>
+          <Tabs.Panel value="data">
+            <Stack gap="md">
+              <DataSection />
+              <CacheSection libraryId={libraryId} />
+              <LogsSection prefs={prefs} />
+            </Stack>
+          </Tabs.Panel>
+          <Tabs.Panel value="about">
+            <AboutSection />
+          </Tabs.Panel>
+        </AutoHeight>
       </Tabs>
 
       <div className="gam-footer">
@@ -604,6 +664,26 @@ export function PreferencesModal({
 /* -------------------------------------------------------------------------- */
 /*  Sections                                                                  */
 /* -------------------------------------------------------------------------- */
+
+function GeneralSection({ prefs }: { prefs: PreferencesFile }) {
+  return (
+    <Category title="Content browser">
+      <Property label="Open files with" hint="A single click always shows the file's metadata." wide>
+        <SegmentedControl
+          className="gam-seg"
+          fullWidth
+          size="xs"
+          value={prefs.openWith ?? 'double'}
+          onChange={(v) => void savePreferences({ ...prefs, openWith: v as 'single' | 'double' })}
+          data={[
+            { value: 'single', label: 'Single click' },
+            { value: 'double', label: 'Double click' }
+          ]}
+        />
+      </Property>
+    </Category>
+  );
+}
 
 function RenderQualitySection({ prefs }: { prefs: PreferencesFile }) {
   const current: RenderQuality = prefs.renderQuality ?? DEFAULT_RENDER_QUALITY;

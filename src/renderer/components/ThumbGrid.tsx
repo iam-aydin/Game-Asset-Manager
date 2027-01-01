@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ActionIcon, Center, Group, Menu, Stack, Text, Tooltip } from '@mantine/core';
 import { IconClipboard, IconFolderPlus, IconMinus, IconPlus, IconStarFilled } from '@tabler/icons-react';
+import { useTypeAhead } from '../util/type-ahead';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { ExtractedMetadata, FileRecord } from '@shared/types';
 import type { PrintBed } from '@shared/preferences';
@@ -30,6 +31,8 @@ interface Props {
   primaryId: number | null;
   thumbVersions: ReadonlyMap<number, number>;
   onTileClick: (fileId: number, modifiers: TileClickModifiers) => void;
+  /** Double click (only set in double-click mode). */
+  onOpenFile?: (fileId: number) => void;
   onTileContextMenu?: (fileId: number, x: number, y: number) => void;
   headerExtras?: React.ReactNode;
   printBeds?: PrintBed[];
@@ -153,6 +156,7 @@ export function ThumbGrid({
   primaryId,
   thumbVersions,
   onTileClick,
+  onOpenFile,
   onTileContextMenu,
   headerExtras,
   printBeds = [],
@@ -255,6 +259,27 @@ export function ThumbGrid({
       renameTimerRef.current = null;
     }
   }, []);
+
+  // Press a letter / number: select the next folder or file starting with it.
+  useTypeAhead(
+    () => [...folderList.map((f) => f.name), ...files.map((f) => f.filename)],
+    () => {
+      if (activeFolderPath !== null) return folderList.findIndex((f) => f.path === activeFolderPath);
+      const i = files.findIndex((f) => f.id === primaryId);
+      return i >= 0 && selectedIds.has(files[i].id) ? folderCount + i : -1;
+    },
+    (i) => {
+      cancelRenameTimer();
+      if (i < folderCount) {
+        onClearFileSelection?.();
+        setSelFolderPath(folderList[i].path);
+      } else {
+        setSelFolderPath(null);
+        onSelectFiles?.([files[i - folderCount].id]);
+      }
+      virtualizer.scrollToIndex(Math.floor(i / columns));
+    }
+  );
 
   // A folder was just created: highlight it so F2 / a slow click renames it.
   useEffect(() => {
@@ -633,6 +658,7 @@ export function ThumbGrid({
 
       <div
         ref={setScrollRef}
+        data-file-browser
         onMouseDown={handleGridMouseDown}
         onContextMenu={handleGridContextMenu}
         style={{ flex: 1, minHeight: 0, overflow: 'auto', position: 'relative' }}
@@ -738,6 +764,7 @@ export function ThumbGrid({
                         bedFitProblem={
                           printBeds.length > 0 && !modelFitsAnyBed(meta, printBeds)
                         }
+                        onDoubleClick={() => onOpenFile?.(file.id)}
                         onClick={(e) => {
                           onTileClick(file.id, {
                             shift: e.shiftKey,
@@ -863,6 +890,7 @@ function Tile({
   tileHeight,
   bedFitProblem,
   onClick,
+  onDoubleClick,
   onContextMenu,
   onMouseDown
 }: {
@@ -873,6 +901,7 @@ function Tile({
   tileHeight: number;
   bedFitProblem: boolean;
   onClick: (e: React.MouseEvent) => void;
+  onDoubleClick?: () => void;
   onContextMenu?: (e: React.MouseEvent) => void;
   onMouseDown?: (e: React.MouseEvent) => void;
 }) {
@@ -888,6 +917,7 @@ function Tile({
     <button
       type="button"
       onClick={onClick}
+      onDoubleClick={onDoubleClick}
       onContextMenu={onContextMenu}
       onMouseDown={onMouseDown}
       onDragStart={(e) => e.preventDefault()}

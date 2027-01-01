@@ -26,6 +26,7 @@ import { DEFAULT_LOG_LEVEL, initLogger, scopedLogger, setLogLevel } from '@main/
 import { buildMenu, subscribeMenuToUndoQueue } from '@main/menu';
 import * as prefsStore from '@main/preferences/store';
 import { deliverPendingOnReady } from '@main/events';
+import { createTray, destroyTray } from '@main/tray';
 // All animation timing, easing and mini-window sizing lives in transition.ts.
 import { animateBounds, MINI_WINDOW } from '@shared/transition';
 
@@ -82,6 +83,55 @@ const animating = new WeakSet<BrowserWindow>();
 
 // The one real app window (hidden thumbnail-worker windows are not this).
 let mainWindow: BrowserWindow | null = null;
+
+// True only when the user really quits (tray menu > Quit, Alt+F4 with close-to-tray off, system shutdown).
+let quitting = false;
+
+// Windows starts us with this flag when 'Start with Windows' is on and 'open window' is off.
+const startedHidden = process.argv.includes('--hidden');
+
+function closeToTrayOn(): boolean {
+  return process.platform === 'win32' && prefsStore.getAll().closeToTray !== false;
+}
+
+/** Applies the Windows login-item setting from preferences. */
+function applyLoginItem(): void {
+  if (process.platform !== 'win32' || !app.isPackaged) return;
+  const p = prefsStore.getAll();
+  const on = p.launchAtLogin === true;
+  app.setLoginItemSettings({
+    openAtLogin: on,
+    args: on && p.openWindowAtLogin !== true ? ['--hidden'] : []
+  });
+}
+
+/** Tray mode: keep the process alive but give back memory and stop background work. */
+function enterTrayMode(win: BrowserWindow): void {
+  try {
+    thumbPool.releaseIdleWorkers();
+    win.webContents.setBackgroundThrottling(true);
+    win.webContents.setAudioMuted(false); // never cut off playing music
+  } catch (err) {
+    log.warn('enter tray mode failed', { error: String(err) });
+  }
+}
+
+function leaveTrayMode(win: BrowserWindow): void {
+  try {
+    win.webContents.setBackgroundThrottling(false);
+  } catch {
+    // cosmetic
+  }
+}
+
+function showFromTray(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    mainWindow = createMainWindow();
+    return;
+  }
+  leaveTrayMode(mainWindow);
+  revealWindow(mainWindow, 'tray');
+}
 
 // --- Smooth fullscreen (Alt+F) ---------------------------------------------
 // The window itself grows to the display size, and real fullscreen is switched
@@ -416,11 +466,19 @@ function createMainWindow(): BrowserWindow {
   //   2. did-finish-load    (+0.5 s, gives ready-to-show a chance first)
   //   3. a 4 s timer        (last resort, always fires)
   let revealed = false;
+  let hiddenStartConsumed = false;
   let fallbackTimer: ReturnType<typeof setTimeout> | undefined;
   const revealOnce = (reason: string): void => {
     if (revealed || win.isDestroyed()) return;
     revealed = true;
     if (fallbackTimer) clearTimeout(fallbackTimer);
+    // Started by Windows login with 'open window' off: stay in the tray.
+    if (startedHidden && !hiddenStartConsumed) {
+      hiddenStartConsumed = true;
+      log.info('started hidden in tray', { reason });
+      enterTrayMode(win);
+      return;
+    }
     revealWindow(win, reason);
   };
   win.once('ready-to-show', () => revealOnce('ready-to-show'));
@@ -446,6 +504,15 @@ function createMainWindow(): BrowserWindow {
   // 'window-all-closed' never fires while the pool is alive and the process
   // lingered in the background after the main window closed. Quit explicitly
   // when the main window goes away (macOS keeps its usual stay-alive behavior).
+  win.on('close', (e) => {
+    if (quitting || !closeToTrayOn()) return;
+    e.preventDefault();
+    // Leave mini player / fullscreen first so the window comes back normal.
+    void exitMiniMode(win);
+    win.hide();
+    enterTrayMode(win);
+    log.info('window hidden to tray');
+  });
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
     if (process.platform !== 'darwin') app.quit();
@@ -472,8 +539,7 @@ if (!gotLock) {
   app.exit(0);
 }
 app.on('second-instance', () => {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  revealWindow(mainWindow, 'second-instance');
+  showFromTray();
 });
 
 /** Runs one startup step; a failure is logged but never stops the window from opening. */
@@ -516,6 +582,12 @@ void app.whenReady().then(() => {
   safeStep('ipc video-fallback', registerVideoFallbackIpc);
   safeStep('ipc context-menu', registerContextMenuIpc);
   safeStep('ipc tools', registerToolsIpc);
+  // Window first: the page loads in its own process while libraries open below.
+  // IPC requests wait until this synchronous block is done.
+  const win = createMainWindow();
+  createTray({ show: showFromTray, quit: () => app.quit() });
+  applyLoginItem();
+
   // Best-effort restore of registered libraries; failures show as offline.
   // After each library opens its scanner kicks off a scan, and on completion
   // the queue runner reconciles thumbnails.
@@ -533,8 +605,6 @@ void app.whenReady().then(() => {
       if (lib) queueRunner.reconcile(lib);
     }
   });
-  const win = createMainWindow();
-
   // Startup time: from process launch to the first window being ready to show.
   // process.uptime() is wall-clock seconds since this process started, which
   // captures module load + app.whenReady + library open all in one number.
@@ -549,7 +619,7 @@ void app.whenReady().then(() => {
 
 // Safety net: also quit if every window (hidden ones included) is gone.
 app.on('window-all-closed', () => {
-  if (process.platform !== 'darwin') app.quit();
+  if (process.platform !== 'darwin' && !closeToTrayOn()) app.quit();
 });
 
 // --- Shutdown --------------------------------------------------------------
@@ -584,6 +654,7 @@ async function gracefulShutdown(): Promise<void> {
   await shutdownStep('queueRunner', 2000, () => queueRunner.shutdown());
   await shutdownStep('thumbPool', 2000, () => thumbPool.shutdown());
   await shutdownStep('libraries', 2000, () => manager.shutdown());
+  destroyTray();
   // Destroy anything still alive (leftover hidden windows included).
   for (const w of BrowserWindow.getAllWindows()) {
     if (!w.isDestroyed()) w.destroy();
@@ -593,6 +664,7 @@ async function gracefulShutdown(): Promise<void> {
 // Electron does not await async 'before-quit' handlers, so hold the quit,
 // finish shutdown (bounded by timeouts), then hard-exit the process.
 app.on('before-quit', (event) => {
+  quitting = true;
   if (shutdownStarted) return;
   shutdownStarted = true;
   event.preventDefault();

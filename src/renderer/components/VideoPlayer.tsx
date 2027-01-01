@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { handleKey, matchesAction } from '../keybinds';
+import { startFrameGen } from '../util/frame-gen';
+import { SharpenPipeline, texelsPerPixel, SHARPENERS, type Sharpener } from '../util/sharpen';
 import {
   ActionIcon,
   Alert,
@@ -327,16 +329,19 @@ type UpMode = 'off' | 'A' | 'B' | 'C';
 interface UpCfg {
   mode: UpMode;
   hq: boolean; // true = the heavier AA / BB / CA presets
+  fg: number; // frame gen multiplier, 0 = off. Not combined with upscale.
+  sharp: number; // multiplier: 0 = off, up to 10x, works with either
+  algo: Sharpener; // which sharpener the slider drives
 }
 const UP_KEY = 'gam:anime4k';
 const loadUp = (): UpCfg => {
   try {
     const p = JSON.parse(localStorage.getItem(UP_KEY) ?? 'null');
-    if (p && ['off', 'A', 'B', 'C'].includes(p.mode)) return { mode: p.mode, hq: !!p.hq };
+    if (p && ['off', 'A', 'B', 'C'].includes(p.mode)) return { mode: p.mode, hq: !!p.hq, fg: [2, 3, 4].includes(p.fg) ? p.fg : 0, sharp: Math.max(0, Math.min(10, Math.round((Number(p.sharp) || 0) * 4) / 4)), algo: SHARPENERS.includes(p.algo) ? p.algo : 'cas' };
   } catch {
     // ignore
   }
-  return { mode: 'off', hq: false };
+  return { mode: 'off', hq: false, fg: 0, sharp: 0, algo: 'cas' };
 };
 const HAS_WEBGPU = typeof navigator !== 'undefined' && !!(navigator as any).gpu;
 
@@ -846,7 +851,12 @@ export function VideoPlayer({
   const [up, setUp] = useState<UpCfg>(loadUp);
   const [upActive, setUpActive] = useState(false);
   const upCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const upOn = HAS_WEBGPU && up.mode !== 'off';
+  // This chain also runs for sharpen alone; with frame gen on, frame gen sharpens.
+  const upOn = HAS_WEBGPU && (up.mode !== 'off' || (up.sharp > 0 && up.fg === 0));
+  const sharpRef = useRef(up.sharp);
+  sharpRef.current = up.sharp;
+  const algoRef = useRef(0);
+  algoRef.current = SHARPENERS.indexOf(up.algo);
   useEffect(() => {
     try {
       localStorage.setItem(UP_KEY, JSON.stringify(up));
@@ -869,8 +879,8 @@ export function VideoPlayer({
       alive = false;
       console.error('[Anime4K] turned off:', msg);
       setUpActive(false);
-      setUp((p) => ({ ...p, mode: 'off' }));
-      flashHud({ kind: 'reset', text: 'Upscaler failed (see console)' });
+      setUp((p) => ({ ...p, mode: 'off', sharp: 0 }));
+      flashHud({ kind: 'reset', text: 'Enhance failed (see console)' });
     };
     const RELEVANT = /anime4k|webgpu|copyExternalImageToTexture|origin|tainted/i;
     const onErr = (ev: ErrorEvent) => {
@@ -894,14 +904,14 @@ export function VideoPlayer({
         const vh = v.videoHeight;
         if (!vw || !vh) throw new Error('video has no size');
         // Output = 2x the video, never above 4K.
-        const k = Math.max(1, Math.min(2, 3840 / vw, 2160 / vh));
+        const k = up.mode === 'off' ? 1 : Math.max(1, Math.min(2, 3840 / vw, 2160 / vh));
         c.width = Math.round(vw * k);
         c.height = Math.round(vh * k);
         const lib: any = await import('anime4k-webgpu');
         if (!alive) return;
         const names = { A: 'ModeAA', B: 'ModeBB', C: 'ModeCA' } as const;
         const letter = up.mode as 'A' | 'B' | 'C';
-        const Mode = lib[up.hq ? names[letter] : `Mode${letter}`];
+        const Mode = up.mode === 'off' ? null : lib[up.hq ? names[letter] : `Mode${letter}`];
         const gpuProto = (window as any).GPUAdapter?.prototype;
         const origReq = gpuProto?.requestDevice;
         if (gpuProto && origReq) {
@@ -916,14 +926,24 @@ export function VideoPlayer({
         await lib.render({
           video: v,
           canvas: c,
-          pipelineBuilder: (device: GPUDevice, inputTexture: GPUTexture) => [
-            new Mode({
-              device,
-              inputTexture,
-              nativeDimensions: { width: vw, height: vh },
-              targetDimensions: { width: c.width, height: c.height }
-            })
-          ]
+          pipelineBuilder: (device: GPUDevice, inputTexture: GPUTexture) => {
+            const chain: any[] = Mode
+              ? [
+                  new Mode({
+                    device,
+                    inputTexture,
+                    nativeDimensions: { width: vw, height: vh },
+                    targetDimensions: { width: c.width, height: c.height }
+                  })
+                ]
+              : [];
+            const last = chain.length ? chain[chain.length - 1].getOutputTexture() : inputTexture;
+            return [...chain, new SharpenPipeline(device, last, () => [
+              sharpRef.current,
+              texelsPerPixel(c, last.width, last.height),
+              algoRef.current
+            ])] as [any];
+          }
         });
         if (!alive) return;
         // Show the canvas only once its first frame has been drawn.
@@ -950,6 +970,38 @@ export function VideoPlayer({
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [upOn, up.mode, up.hq, fileId, fallbackSrc]);
+
+  // ---- Frame gen: same idea, its own canvas (see util/frame-gen.ts) ----
+  const [fgActive, setFgActive] = useState(false);
+  const fgCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fgOn = HAS_WEBGPU && up.fg > 0 && up.mode === 'off';
+  useEffect(() => {
+    setFgActive(false);
+    const v = videoRef.current;
+    const c = fgCanvasRef.current;
+    if (!fgOn || !v || !c) return undefined;
+    return startFrameGen(
+      v,
+      c,
+      up.fg,
+      () => sharpRef.current,
+      () => algoRef.current,
+      () => setFgActive(true),
+      (msg) => {
+        console.error('[FrameGen] turned off:', msg);
+        setFgActive(false);
+        setUp((p) => ({ ...p, fg: 0 }));
+        flashHud({ kind: 'reset', text: 'Frame gen failed (see console)' });
+      }
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fgOn, up.fg, fileId, fallbackSrc]);
+
+  // A paused video only redraws on a seek: nudge it when the sharpness changes.
+  useEffect(() => {
+    const v = videoRef.current;
+    if (v?.paused && (upActive || fgActive)) v.currentTime = v.currentTime;
+  }, [up.sharp, up.algo, upActive, fgActive]);
 
   // Scale / zoom / pan / stretch. Session-only; each video opens at Fit.
   const [vz, setVz] = useState<VideoZoom>(DEFAULT_VZ);
@@ -1719,7 +1771,7 @@ export function VideoPlayer({
         },
         subPresets: SUB_PRESETS.map((p) => p.label),
         chromeHidden: !!chromeHidden,
-        up: HAS_WEBGPU ? { mode: up.mode, hq: up.hq } : undefined,
+        up: HAS_WEBGPU ? { mode: up.mode, hq: up.hq, fg: up.fg, sharp: up.sharp, algo: up.algo } : undefined,
         pitchOn,
         defaults: {
           vfx: { ...DEFAULT_VIDEO_FX },
@@ -1856,7 +1908,7 @@ export function VideoPlayer({
               onSpeed={setSpeed}
               modular={modular}
               onModular={setModular}
-              extraActive={vfxActive || scaleActive || toneActive || up.mode !== 'off'}
+              extraActive={vfxActive || scaleActive || toneActive || up.mode !== 'off' || up.fg > 0 || up.sharp > 0}
               opened={fxOpen}
               onOpenedChange={setFxOpen}
               watchRef={wrapperRef}
@@ -2039,15 +2091,30 @@ export function VideoPlayer({
                   {HAS_WEBGPU && (
                     <>
                       <EffectSection
-                        title="Upscale (Anime4K)"
+                        title="Enhance"
                         open={acc.isOpen('up4k')}
                         onToggle={() => acc.toggle('up4k')}
-                        active={up.mode !== 'off'}
-                        onReset={() => setUp({ mode: 'off', hq: false })}
+                        active={up.mode !== 'off' || up.fg > 0 || up.sharp > 0}
+                        onReset={() => setUp({ mode: 'off', hq: false, fg: 0, sharp: 0, algo: 'cas' })}
                       >
+                        <FxSlider
+                          label="Sharpness"
+                          display={up.sharp > 0 ? `${up.sharp}x` : 'Off'}
+                          value={up.sharp}
+                          min={0}
+                          max={10}
+                          step={0.25}
+                          onChange={(x) => setUp((p) => ({ ...p, sharp: x }))}
+                        />
+                        <GlassSegmented
+                          value={up.algo}
+                          onChange={(a) => setUp((p) => ({ ...p, algo: a as Sharpener }))}
+                          data={SHARPENERS.map((a) => ({ value: a, label: a.toUpperCase() }))}
+                        />
+                        <Text size="xs">Upscale (Anime4K)</Text>
                         <GlassSegmented
                           value={up.mode}
-                          onChange={(m) => setUp((p) => ({ ...p, mode: m as UpMode }))}
+                          onChange={(m) => setUp((p) => ({ ...p, mode: m as UpMode, fg: m === 'off' ? p.fg : 0 }))}
                           data={[
                             { value: 'off', label: 'Off' },
                             { value: 'C', label: up.hq ? 'Very High' : 'Low' },
@@ -2063,6 +2130,12 @@ export function VideoPlayer({
                             const v = e.currentTarget.checked;
                             setUp((p) => ({ ...p, hq: v }));
                           }}
+                        />
+                        <Text size="xs">Frame Gen</Text>
+                        <GlassSegmented
+                          value={String(up.fg)}
+                          onChange={(x) => setUp((p) => ({ ...p, fg: Number(x), mode: x === '0' ? p.mode : 'off' }))}
+                          data={['0', '2', '3', '4'].map((x) => ({ value: x, label: x === '0' ? 'Off' : `${x}x` }))}
                         />
                         <Text size="10px" c="dimmed">
                           For anime and cartoons. Low = light touch, High = strongest cleanup (best for blurry sources). Heavy on the GPU.
@@ -2398,7 +2471,7 @@ export function VideoPlayer({
             display: 'block',
             background: '#000',
             cursor: error ? 'default' : compact && !barShown ? 'none' : 'pointer',
-            opacity: upActive ? 0 : 1,
+            opacity: upActive || fgActive ? 0 : 1,
             filter: videoFilter,
             transform: videoTransform,
             transformOrigin: '50% 50%'
@@ -2420,6 +2493,27 @@ export function VideoPlayer({
               objectFit: videoObjectFit,
               pointerEvents: 'none',
               opacity: upActive ? 1 : 0,
+              filter: videoFilter,
+              transform: videoTransform,
+              transformOrigin: '50% 50%'
+            }}
+          />
+        )}
+
+        {fgOn && (
+          <canvas
+            key={`fg-${fileId}-${fallbackSrc ?? ''}-${up.fg}`}
+            ref={fgCanvasRef}
+            aria-hidden
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: '100%',
+              height: '100%',
+              objectFit: videoObjectFit,
+              pointerEvents: 'none',
+              opacity: fgActive ? 1 : 0,
               filter: videoFilter,
               transform: videoTransform,
               transformOrigin: '50% 50%'
@@ -2873,13 +2967,28 @@ export function VideoPlayer({
               ? [
                   {
                     id: 'upscale',
-                    label: 'Upscale',
+                    label: 'Enhance',
                     width: 290,
                     content: (
                       <Stack gap={8}>
+                        <FxSlider
+                          label="Sharpness"
+                          display={up.sharp > 0 ? `${up.sharp}x` : 'Off'}
+                          value={up.sharp}
+                          min={0}
+                          max={10}
+                          step={0.25}
+                          onChange={(x) => setUp((p) => ({ ...p, sharp: x }))}
+                        />
+                        <GlassSegmented
+                          value={up.algo}
+                          onChange={(a) => setUp((p) => ({ ...p, algo: a as Sharpener }))}
+                          data={SHARPENERS.map((a) => ({ value: a, label: a.toUpperCase() }))}
+                        />
+                        <Text size="xs">Upscale (Anime4K)</Text>
                         <GlassSegmented
                           value={up.mode}
-                          onChange={(m) => setUp((p) => ({ ...p, mode: m as UpMode }))}
+                          onChange={(m) => setUp((p) => ({ ...p, mode: m as UpMode, fg: m === 'off' ? p.fg : 0 }))}
                           data={[
                             { value: 'off', label: 'Off' },
                             { value: 'C', label: up.hq ? 'Very High' : 'Low' },
@@ -2895,6 +3004,12 @@ export function VideoPlayer({
                             const v = e.currentTarget.checked;
                             setUp((p) => ({ ...p, hq: v }));
                           }}
+                        />
+                        <Text size="xs">Frame Gen</Text>
+                        <GlassSegmented
+                          value={String(up.fg)}
+                          onChange={(x) => setUp((p) => ({ ...p, fg: Number(x), mode: x === '0' ? p.mode : 'off' }))}
+                          data={['0', '2', '3', '4'].map((x) => ({ value: x, label: x === '0' ? 'Off' : `${x}x` }))}
                         />
                         <Text size="10px" c="dimmed">
                           For anime and cartoons. Low = light touch, High = strongest cleanup. Heavy on the GPU.

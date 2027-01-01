@@ -91,6 +91,8 @@ export interface PreferencesFile {
   fov?: number;
   /** Anti-aliasing mode of the 3D preview. Default 'auto'. */
   antiAliasing?: AntiAliasing;
+  /** Clicks needed to open a file in the preview / player. Default 'double'. */
+  openWith?: 'single' | 'double';
 }
 
 export function emptyPreferences(): PreferencesFile {
